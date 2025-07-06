@@ -1,0 +1,29 @@
+>>> help('modules')
+__main__          button_framework  io_expander_framework               socket
+_asyncio          cmath             json              spi3wire
+_boot             collections       keypad_framework  ssl
+_espnow           cryptolib         lcd_bus           st7789
+_indev_base       deflate           lcd_utils         struct
+_onewire          dht               lvgl              sys
+_st7789_init      display_driver_framework            machine           task_handler
+_thread           ds18x20           math              time
+_webrepl          encoder_framework micropython       tls
+aioespnow         errno             mip/__init__      touch_cal_data
+apa106            esp               neopixel          touch_calibrate
+array             esp32             network           uasyncio
+asyncio/__init__  espnow            ntptime           uctypes
+asyncio/core      flashbdev         onewire           umqtt/robust
+asyncio/event     framebuf          os                umqtt/simple
+asyncio/funcs     fs_driver         platform          upysh
+asyncio/lock      gc                pointer_framework urequests
+asyncio/stream    hashlib           random            vfs
+binascii          heapq             re                webrepl
+bluetooth         i2c               requests/__init__ webrepl_setup
+btree             inisetup          rgb_display_framework               websocket
+builtins          io                select
+Plus any modules on the filesystem
+
+
+
+import st7789
+dir(st7789)
