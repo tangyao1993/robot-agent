@@ -3,7 +3,6 @@ import socket
 import time
 import random
 import ssl
-from colors import RED, YELLOW, WHITE  # 从colors.py导入颜色常量
 
 # --- WiFi 和 服务器配置 ---
 WIFI_SSID = "Xiaomi_F402"

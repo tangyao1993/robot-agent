@@ -1,9 +1,6 @@
 from machine import I2S, Pin
 import array
 import time
-import st7789
-import struct
-import uos
 
 class Speaker:
     def __init__(self, sck_pin, ws_pin, sd_pin, dout_pin, amp_pin_no=None):
@@ -11,6 +8,7 @@ class Speaker:
         self.ws = Pin(ws_pin)
         self.sd = Pin(sd_pin)
         self.dout = Pin(dout_pin)
+        self.volume_factor = 1.0  # 默认音量因子
         
         # 对于某些定制固件，I2S ID可能是固定的，我们只需提供引脚
         # 并且 I2S ID 直接用整数 0 表示
@@ -27,11 +25,25 @@ class Speaker:
         )
         
         if amp_pin_no is not None:
-            self.logger.log(f"[SPEAKER INIT] Sample Rate: 16000 Hz, Buffer: 2048 bytes")
+            print(f"[SPEAKER INIT] Sample Rate: 16000 Hz, Buffer: 2048 bytes")
+
+    def set_volume(self, level):
+        """
+        设置音量。
+
+        Args:
+            level (int): 音量级别，0 到 100。
+        """
+        if 0 <= level <= 100:
+            # 将0-100的级别映射到音量因子，例如0-2.0
+            self.volume_factor = (level / 100) * 2.0 
+            print(f"音量因子设置为: {self.volume_factor}")
+        else:
+            print("错误: 音量级别必须在0和100之间。")
 
     def convert_stereo_to_mono(self, audio_data):
         """将双声道数据转换为单声道数据"""
-        self.logger.log("The process of converting dual-channel data to single-channel is underway...")
+        print("The process of converting dual-channel data to single-channel is underway...")
         mono_data = bytearray(len(audio_data) // 2)
         
         # 循环处理双声道数据，每次读取4个字节（左右声道各2字节）
@@ -83,13 +95,13 @@ class Speaker:
                 time.sleep_ms(10)
             del audio_samples
         except Exception as e:
-            self.logger.log(f"Error handling playback data: {e}", color=st7789.RED)
+            print(f"Error handling playback data: {e}")
 
     # 播放，设置is_stereo=True表示这是双声道数据
     def play_audio_data(self, audio_data, is_stereo=False):
-        self.logger.log("Playing back...")
+        print("Playing back...")
         chunk_size = 1024
         for i in range(0, len(audio_data), chunk_size):
             chunk = audio_data[i:i+chunk_size]
             self.play_audio_chunk(chunk, is_stereo)
-        self.logger.log("Playback finished.")
+        print("Playback finished.")

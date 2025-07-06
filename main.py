@@ -9,6 +9,7 @@ from network_manager import NetworkManager, SERVER_IP, SERVER_PORT, WS_PATH
 from microphone import Microphone
 from device_registrar import DeviceRegistrar
 from tools import client_tools, handle_tool_call
+from speaker import Speaker
 
 # 导入状态显示模块
 from image_state_display import ImageStateDisplay
@@ -33,6 +34,7 @@ def main():
         # 网络管理器和麦克风
         net_manager = NetworkManager()
         microphone = Microphone()
+        speaker = Speaker()
         registrar = DeviceRegistrar(net_manager, display_controller)
         
         # WiFi 连接
@@ -141,7 +143,7 @@ def handle_recording_and_streaming(display_controller, net_manager, microphone):
                     tool_input = params.get("tool_input")
 
                     # 执行工具
-                    tool_result = handle_tool_call(tool_name, tool_input, display_controller)
+                    tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
 
                     # 构建并发送响应
                     response = {

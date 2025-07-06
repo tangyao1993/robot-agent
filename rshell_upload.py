@@ -11,12 +11,11 @@ files_to_upload = [
     "device_registrar.py",
     "image_meta.py",
     "image_state_display.py",
-    "logger.py",
     "main.py",
     "microphone.py",
     "network_manager.py",
     "speaker.py",
-
+    "tools.py",
 ]
 
 # 创建临时命令文件

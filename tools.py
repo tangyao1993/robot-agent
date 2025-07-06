@@ -59,28 +59,31 @@ client_tools = [
 ]
 
 # 工具的具体实现
-def amplify_volume(level):
+def amplify_volume(level, speaker_instance):
     print(f"设置音量到: {level}")
-    # 在此添加具体硬件控制代码
+    speaker_instance.set_volume(level)
     return {"status": "success", "message": f"音量已成功设置为 {level}"}
 
-def set_screen_brightness(level):
+def set_screen_brightness(level, display_controller):
     print(f"设置屏幕亮度到: {level}")
-    # 在此添加具体硬件控制代码
-    return {"status": "success", "message": f"亮度已成功设置为 {level}"}
+    if hasattr(display_controller, 'display_manager') and hasattr(display_controller.display_manager, 'set_backlight'):
+        display_controller.display_manager.set_backlight(level)
+        return {"status": "success", "message": f"亮度已成功设置为 {level}"}
+    else:
+        return {"status": "error", "message": "无法找到亮度控制方法"}
 
 def set_virtual_human_expression(expression, display_controller):
     print(f"设置表情为: {expression}")
     display_controller.update_state(expression)
     return {"status": "success", "message": f"表情已成功设置为 {expression}"}
 
-def handle_tool_call(tool_name, tool_input, display_controller):
+def handle_tool_call(tool_name, tool_input, display_controller, speaker_instance):
     """处理来自服务器的工具调用请求"""
     
     # 工具名称到函数的映射
     tool_functions = {
-        "amplify_volume": lambda: amplify_volume(tool_input.get("level")),
-        "set_screen_brightness": lambda: set_screen_brightness(tool_input.get("level")),
+        "amplify_volume": lambda: amplify_volume(tool_input.get("level"), speaker_instance),
+        "set_screen_brightness": lambda: set_screen_brightness(tool_input.get("level"), display_controller),
         "set_virtual_human_expression": lambda: set_virtual_human_expression(tool_input.get("expression"), display_controller)
     }
     
