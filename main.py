@@ -3,25 +3,25 @@ import time
 import json
 from machine import Pin
 import lvgl as lv
-import ubinascii
 
 # 导入网络和麦克风模块
 from network_manager import NetworkManager, SERVER_IP, SERVER_PORT, WS_PATH
 from microphone import Microphone
 from device_registrar import DeviceRegistrar
+from tools import client_tools, handle_tool_call
 
 # 导入状态显示模块
 from image_state_display import ImageStateDisplay
 
 
-def connecte_websocket_and_register(net_manager, display_controller, registrar):
+def connect_websocket_and_register(net_manager, display_controller, registrar, tools):
     if not net_manager.is_websocket_connected():
         display_controller.set_content("正在连接服务器...")
         if not net_manager.connect_websocket(SERVER_IP, SERVER_PORT, WS_PATH):
             display_controller.update_state("cry")
             display_controller.set_content("服务器连接失败！")
             return
-        registrar.execute()
+        registrar.register_tools(tools)
 
 def main():
     gc.collect()
@@ -41,7 +41,7 @@ def main():
             net_manager.connect_wifi()
         
         # WebSocket 连接  注册设备
-        connecte_websocket_and_register(net_manager, display_controller, registrar)
+        connect_websocket_and_register(net_manager, display_controller, registrar, client_tools)
 
         
         # 初始化成功
@@ -60,7 +60,7 @@ def main():
                 lv.task_handler()
                 time.sleep_ms(50)
             
-            connecte_websocket_and_register(net_manager, display_controller, registrar)
+            connect_websocket_and_register(net_manager, display_controller, registrar, client_tools)
             
             # 录制、发送并处理响应
             handle_recording_and_streaming(display_controller, net_manager, microphone)
@@ -127,31 +127,60 @@ def handle_recording_and_streaming(display_controller, net_manager, microphone):
         raw_data = net_manager.receive_data()
         if raw_data:
             try:
-                # 1. 清理Markdown格式
                 text_data = raw_data.decode('utf-8').strip()
-                if text_data.startswith("```json"):
-                    text_data = text_data[len("```json"):].strip()
-                if text_data.endswith("```"):
-                    text_data = text_data[:-len("```")].strip()
-                
                 # 2. 解析JSON
                 response_json = json.loads(text_data)
 
-                # 检查是否是注册成功的消息
-                if response_json.get("status") == "registered":
-                    # 注册成功，可以忽略，因为我们已经继续了
-                    response_received = True # 标记为已收到，避免超时
-                    continue # 继续等待LLM的真实响应
+                # --- 新协议处理逻辑 ---
 
-                content = response_json.get("content", "没有内容")
-                status = response_json.get("status", "idle")
+                # A. 检查是否是工具调用请求
+                if response_json.get("method") == "mcp/tool/execute":
+                    tool_call_id = response_json.get("id")
+                    params = response_json.get("params", {})
+                    tool_name = params.get("tool_name")
+                    tool_input = params.get("tool_input")
+
+                    # 执行工具
+                    tool_result = handle_tool_call(tool_name, tool_input, display_controller)
+
+                    # 构建并发送响应
+                    response = {
+                        "jsonrpc": "2.0",
+                        "id": tool_call_id,
+                    }
+                    if tool_result["status"] == "success":
+                        response["result"] = tool_result
+                    else:
+                        response["error"] = {"code": -32000, "message": tool_result["message"]}
+                    
+                    net_manager.send_text_data(json.dumps(response))
+                    response_received = True 
+                    continue # 继续等待，可能有后续消息
+
+                # B. 检查是否是AI消息推送
+                elif response_json.get("method") == "mcp/ai/message":
+                    params = response_json.get("params", {})
+                    content = params.get("content", "")
+                    display_controller.set_content(content) # 直接显示内容
+                    response_received = True
+                    # 这是通知，不退出循环，等待最终结果或工具调用
+                    continue
+
+                # C. 检查是否是带id的响应（注册回执或其他）
+                elif "id" in response_json:
+                    if response_json["id"].startswith("client-reg-"):
+                        print("设备工具注册成功确认！")
+                        # 可以在这里处理注册成功的逻辑，例如设置一个标志位
+                        response_received = True
+                        continue # 继续等待LLM的真实响应
+                    else:
+                        # 这里可以处理其他请求的响应，如果需要的话
+                        print(f"收到未知ID的响应: {response_json['id']}")
+
                 
-                # 3. 直接使用服务器返回的状态更新UI
-                display_controller.update_state(status)
-                display_controller.set_content(content)
-                
+                # 如果收到了任何有效消息，就标记为已收到
                 response_received = True
-                break # 成功处理后退出循环
+                # 对于大多数消息，我们不立即break，以支持流式响应
 
             except Exception as e:
                 print(f"Error processing server response: {e}")

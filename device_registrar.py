@@ -35,28 +35,36 @@ class DeviceRegistrar:
                 return None
         return self.mac_addr
 
-    def execute(self):
+    def register_tools(self, tools):
         """
-        执行完整的设备注册流程。
+        向服务器注册客户端具备的工具。
+
+        Args:
+            tools (list): 一个包含工具定义的列表，遵循OpenAI tool-calling规范。
 
         Returns:
-            一个元组 (bool, str|None)，表示注册是否成功以及设备的MAC地址。
+            bool: 表示注册消息是否成功发送。
         """
         mac = self._get_mac_address()
         if not mac:
-            return False, None
+            return False
 
-        self.display.set_content("正在注册设备...")
-        
+        self.display.set_content("正在注册工具...")
+
         registration_msg = json.dumps({
-            "type": "register",
-            "mac_addr": mac
+            "jsonrpc": "2.0",
+            "method": "mcp/registerTools",
+            "params": {
+                "mac_addr": mac,
+                "tools": tools
+            },
+            "id": f"client-reg-{mac}"
         })
 
         if not self.net_manager.send_text_data(registration_msg):
             self.display.update_state("cry")
-            self.display.set_content("设备注册失败！")
-            return False, None
+            self.display.set_content("工具注册失败！")
+            return False
         
-        print("设备注册消息已发送")
-        return True, mac 
+        print("工具注册消息已发送")
+        return True 
