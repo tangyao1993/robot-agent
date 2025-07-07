@@ -144,7 +144,9 @@ def handle_recording_and_streaming(display_controller, net_manager, microphone,s
                     tool_input = params.get("tool_input")
 
                     # 执行工具
+                    
                     tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
+                    print(f"执行工具: {tool_name} 工具执行结果: {tool_result}")
 
                     # 构建并发送响应
                     response = {
@@ -156,6 +158,7 @@ def handle_recording_and_streaming(display_controller, net_manager, microphone,s
                     else:
                         response["error"] = {"code": -32000, "message": tool_result["message"]}
                     
+                    print(f"发送工具响应: {response}")
                     net_manager.send_text_data(json.dumps(response))
                     response_received = True 
                     continue # 继续等待，可能有后续消息

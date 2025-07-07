@@ -67,7 +67,6 @@ class ImageStateDisplay:
 
     def set_content(self, text):
         """设置并显示LLM响应的文本内容"""
-        print(f"=========: {text}")
         self.content_label.set_text(text)
         lv.task_handler()
 
