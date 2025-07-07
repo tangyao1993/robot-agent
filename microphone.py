@@ -5,6 +5,7 @@ import os
 import array
 
 # 麦克风配置
+I2S_ID = 1  # 修改：为麦克风分配I2S总线1
 I2S_WS   = Pin(4)
 I2S_SCK  = Pin(5)
 I2S_SD   = Pin(6)
@@ -17,14 +18,16 @@ class Microphone:
     """
     通过I2S接口与麦克风交互的类.
     """
-    def __init__(self, bck_pin=I2S_SCK, ws_pin=I2S_WS, sdout_pin=I2S_SD):
+    def __init__(self, i2s_id=I2S_ID, bck_pin=I2S_SCK, ws_pin=I2S_WS, sdout_pin=I2S_SD):
         """
         初始化麦克风.
         Args:
+            i2s_id (int): 使用的I2S总线ID (0 或 1).
             bck_pin (int): I2S BCK (Bit Clock) 引脚.
             ws_pin (int): I2S WS (Word Select) 引脚.
             sdout_pin (int): I2S SDout (Serial Data Out) 引脚.
         """
+        self.i2s_id = i2s_id
         self.bck_pin = Pin(bck_pin)
         self.ws_pin = Pin(ws_pin)
         self.sdout_pin = Pin(sdout_pin)
@@ -36,8 +39,9 @@ class Microphone:
         if self.i2s:
             self.i2s.deinit()
 
+        print("正在初始化麦克风I2S...")
         return I2S(
-            0,  # I2S总线ID
+            self.i2s_id,  # 使用实例变量中的I2S ID
             sck=self.bck_pin,
             ws=self.ws_pin,
             sd=self.sdout_pin,
@@ -182,6 +186,7 @@ class Microphone:
             if self.i2s:
                 self.i2s.deinit()
                 self.i2s = None
+            print("麦克风I2S已释放")
 
     def record_audio(self, duration_s, amplify=1.0):
         """
@@ -273,6 +278,7 @@ class Microphone:
             if self.i2s:
                 self.i2s.deinit()
                 self.i2s = None
+            print("麦克风I2S已释放")
 
     def save_audio_to_file(self, filename, audio_data):
         """

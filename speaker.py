@@ -34,30 +34,34 @@ class Speaker:
         
         self.audio_out = None
         self.is_playing = False
+        self.volume_factor = 1.0
         
-        try:
-            self.init_i2s()
-        except Exception as e:
-            print(f"扬声器I2S初始化失败: {e}")
-            # 在这里可以添加一些回退逻辑，例如禁用扬声器功能
-            self.audio_out = None
+        # 修改：不再在初始化时立即配置I2S
+        # try:
+        #     self.init_i2s()
+        # except Exception as e:
+        #     print(f"扬声器I2S初始化失败: {e}")
+        #     # 在这里可以添加一些回退逻辑，例如禁用扬声器功能
+        #     self.audio_out = None
 
     def init_i2s(self):
-        """初始化I2S总线"""
+        """初始化I2S总线为发送(TX)模式"""
         if self.audio_out:
             self.deinit_i2s()
             
+        print("正在初始化扬声器I2S...")
         self.audio_out = I2S(
             self.i2s_id,
-            sck=self.bck, # 使用标准的 'sck' 参数名
+            sck=self.bck,
             ws=self.ws,
-            sd=self.sd, # 使用标准的 'sd' 参数名
+            sd=self.sd,
             mode=I2S.TX,
             bits=I2S_BITS,
             format=I2S.MONO,
             rate=I2S_SAMPLE_RATE,
             ibuf=I2S_BUFFER_SIZE,
         )
+        self.is_playing = True
         print("扬声器I2S初始化完成")
 
     def deinit_i2s(self):
@@ -65,7 +69,12 @@ class Speaker:
         if self.audio_out:
             self.audio_out.deinit()
             self.audio_out = None
+            self.is_playing = False
             print("扬声器I2S已释放")
+
+    def stop(self):
+        """停止播放并释放I2S资源"""
+        self.deinit_i2s()
 
     def set_volume(self, level):
         """
@@ -115,25 +124,40 @@ class Speaker:
 
     def play_audio_chunk(self, audio_data, is_stereo=False):
         try:
+            # 修改：如果I2S未初始化，则先初始化
+            if not self.is_playing:
+                self.init_i2s()
+
             # 如果是双声道数据，先转换为单声道
             if is_stereo:
                 audio_data = self.convert_stereo_to_mono(audio_data)
                 
-            audio_samples = array.array('h')
-            for i in range(0, len(audio_data), 2):
-                if i + 1 < len(audio_data):
-                    value = audio_data[i] | (audio_data[i+1] << 8)
-                    if value >= 0x8000:
-                        value -= 0x10000
-                    value = int(value * self.volume_factor)
-                    # 限制在16位范围内
-                    value = max(-32768, min(32767, value))
-                    audio_samples.append(value)
-            if len(audio_samples) > 0:
-                self.audio_out.write(audio_samples)
-                # 短暂暂停，让芯片有时间处理
-                time.sleep_ms(10)
-            del audio_samples
+            # --- 优化点：直接写入，避免慢速的Python循环 ---
+            # 仅在需要软件调整音量时才进入循环。
+            # 默认情况下，音量因子为1.0，可以直接写入。
+            if self.volume_factor == 1.0:
+                # 直接将字节数据写入I2S缓冲区，这是最高效的方式
+                self.audio_out.write(audio_data)
+            else:
+                # 如果需要调整音量，则进行处理
+                audio_samples = array.array('h')
+                for i in range(0, len(audio_data), 2):
+                    if i + 1 < len(audio_data):
+                        value = audio_data[i] | (audio_data[i+1] << 8)
+                        if value >= 0x8000:
+                            value -= 0x10000
+                        value = int(value * self.volume_factor)
+                        # 限制在16位范围内
+                        value = max(-32768, min(32767, value))
+                        audio_samples.append(value)
+                
+                if len(audio_samples) > 0:
+                    self.audio_out.write(audio_samples)
+                del audio_samples
+            
+            # 移除：这个固定的延迟很可能是导致“吱吱声”（缓冲区欠载）的元凶
+            # time.sleep_ms(10)
+
         except Exception as e:
             print(f"Error handling playback data: {e}")
 
@@ -144,4 +168,5 @@ class Speaker:
         for i in range(0, len(audio_data), chunk_size):
             chunk = audio_data[i:i+chunk_size]
             self.play_audio_chunk(chunk, is_stereo)
+        self.stop() # 播放完后停止并释放资源
         print("Playback finished.")

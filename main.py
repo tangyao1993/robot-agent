@@ -38,53 +38,68 @@ async def lvgl_update_task(display_controller):
 
 async def websocket_listener_task(net_manager, display_controller, speaker):
     """监听并处理来自WebSocket的传入消息。"""
+    is_streaming_audio = False  # 新增：用于跟踪音频流状态的状态机变量
     while True:
         if not net_manager.is_websocket_connected():
             await asyncio.sleep_ms(500)
             continue
         
         try:
-            # 假设 receive_data 是一个等待消息的异步方法
             raw_data = await net_manager.receive_data()
-            if raw_data:
-                print(f"服务器->设备: {raw_data}")
-                try:
-                    text_data = raw_data.decode('utf-8').strip()
-                    response_json = json.loads(text_data)
+            if not raw_data:
+                continue
 
-                    if response_json.get("method") == "mcp/tool/execute":
-                        tool_call_id = response_json.get("id")
-                        params = response_json.get("params", {})
-                        tool_name = params.get("tool_name")
-                        tool_input = params.get("tool_input")
-                        
-                        tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
-                        print(f"执行工具: {tool_name} 工具执行结果: {tool_result}")
+            if is_streaming_audio:
+                # --- 音频流处理模式 ---
+                if len(raw_data) > 0:
+                    speaker.play_audio_chunk(raw_data, is_stereo=False)
+                else:
+                    # 空字节消息表示音频流结束
+                    print("服务器->设备: [音频流结束]")
+                    speaker.stop()  # 新增：释放I2S资源
+                    display_controller.update_state("idle")
+                    is_streaming_audio = False  # 恢复到JSON消息等待模式
+                continue
 
-                        response = {"jsonrpc": "2.0", "id": tool_call_id}
-                        if tool_result["status"] == "success":
-                            response["result"] = tool_result
-                        else:
-                            response["error"] = {"code": -32000, "message": tool_result["message"]}
-                        
-                        print(f"发送工具响应: {response}")
-                        await net_manager.send_text_data(json.dumps(response))
+            # --- JSON消息处理模式 ---
+            try:
+                text_data = raw_data.decode('utf-8').strip()
+                response_json = json.loads(text_data)
+                print(f"服务器->设备 (JSON): {text_data}")
 
-                    elif response_json.get("method") == "mcp/ai/message":
-                        params = response_json.get("params", {})
-                        content = params.get("content", "")
-                        display_controller.set_content(content)
-                        
-                    elif "id" in response_json:
-                        if response_json["id"].startswith("client-reg-"):
-                            print("设备工具注册成功确认！")
-                        else:
-                            print(f"收到未知ID的响应: {response_json['id']}")
-                
-                except Exception as e:
-                    print(f"响应解析错误: {e}")
-                    display_controller.update_state("cry")
-                    display_controller.set_content(f"响应解析错误:\n{raw_data.decode('utf-8')}")
+                if response_json.get("method") == "mcp/tool/execute":
+                    tool_call_id = response_json.get("id")
+                    params = response_json.get("params", {})
+                    tool_name = params.get("tool_name")
+                    tool_input = params.get("tool_input")
+                    
+                    tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
+                    print(f"执行工具: {tool_name} 工具执行结果: {tool_result}")
+
+                    response = {"jsonrpc": "2.0", "id": tool_call_id}
+                    if tool_result["status"] == "success":
+                        response["result"] = tool_result
+                    else:
+                        response["error"] = {"code": -32000, "message": tool_result["message"]}
+                    
+                    print(f"发送工具响应: {response}")
+                    await net_manager.send_text_data(json.dumps(response))
+
+                elif response_json.get("method") == "mcp/ai/message":
+                    params = response_json.get("params", {})
+                    content = params.get("content", "")
+                    display_controller.set_content(content)
+                    # display_controller.update_state("speak") # 临时禁用以避免'未知状态'警告
+                    is_streaming_audio = True  # 下一个消息将是音频流
+                    
+                elif "id" in response_json:
+                    if response_json["id"].startswith("client-reg-"):
+                        print("设备工具注册成功确认！")
+                    else:
+                        print(f"收到未知ID的响应: {response_json['id']}")
+            
+            except (UnicodeError, ValueError):
+                print(f"警告: 在等待JSON时收到了无法解析的数据: {raw_data}")
 
         except Exception as e:
             print(f"WebSocket监听器错误: {e}")
@@ -142,8 +157,8 @@ async def main():
     
     try:
         net_manager = NetworkManager()
-        microphone = Microphone()
-        speaker = Speaker()
+        microphone = Microphone(i2s_id=1)  # 分配I2S总线1给麦克风
+        speaker = Speaker(i2s_id=0)      # 分配I2S总线0给扬声器
         registrar = DeviceRegistrar(net_manager, display_controller)
         button = Pin(0, Pin.IN, Pin.PULL_UP)
         
