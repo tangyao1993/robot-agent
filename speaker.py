@@ -2,30 +2,70 @@ from machine import I2S, Pin
 import array
 import time
 
+# 默认I2S引脚定义
+I2S_ID = 0
+I2S_BCK_PIN = 15  # 根据接线图设置
+I2S_WS_PIN = 16   # 根据接线图设置
+I2S_SD_PIN = 7    # 根据接线图设置
+
+# I2S参数
+I2S_SAMPLE_RATE = 16000
+I2S_BITS = 16
+I2S_CHANNELS = 1
+I2S_BUFFER_SIZE = 4096
+
 class Speaker:
-    def __init__(self, sck_pin, ws_pin, sd_pin, dout_pin, amp_pin_no=None):
-        self.sck = Pin(sck_pin)
+    """扬声器控制器，用于播放音频"""
+    
+    def __init__(self, bck_pin=I2S_BCK_PIN, ws_pin=I2S_WS_PIN, sd_pin=I2S_SD_PIN, i2s_id=I2S_ID):
+        """
+        初始化I2S扬声器
+        
+        参数:
+            bck_pin (int): I2S位时钟引脚
+            ws_pin (int): I2S字选择引脚
+            sd_pin (int): I2S数据引脚
+            i2s_id (int): I2S端口ID (0 或 1)
+        """
+        self.bck = Pin(bck_pin)
         self.ws = Pin(ws_pin)
         self.sd = Pin(sd_pin)
-        self.dout = Pin(dout_pin)
-        self.volume_factor = 1.0  # 默认音量因子
+        self.i2s_id = i2s_id
         
-        # 对于某些定制固件，I2S ID可能是固定的，我们只需提供引脚
-        # 并且 I2S ID 直接用整数 0 表示
+        self.audio_out = None
+        self.is_playing = False
+        
+        try:
+            self.init_i2s()
+        except Exception as e:
+            print(f"扬声器I2S初始化失败: {e}")
+            # 在这里可以添加一些回退逻辑，例如禁用扬声器功能
+            self.audio_out = None
+
+    def init_i2s(self):
+        """初始化I2S总线"""
+        if self.audio_out:
+            self.deinit_i2s()
+            
         self.audio_out = I2S(
-            0,  # 直接使用整数 0
-            sck=self.sck,
+            self.i2s_id,
+            sck=self.bck, # 使用标准的 'sck' 参数名
             ws=self.ws,
-            sd=self.sd,
+            sd=self.sd, # 使用标准的 'sd' 参数名
             mode=I2S.TX,
-            bits=16,
+            bits=I2S_BITS,
             format=I2S.MONO,
-            rate=16000,
-            ibuf=2048
+            rate=I2S_SAMPLE_RATE,
+            ibuf=I2S_BUFFER_SIZE,
         )
-        
-        if amp_pin_no is not None:
-            print(f"[SPEAKER INIT] Sample Rate: 16000 Hz, Buffer: 2048 bytes")
+        print("扬声器I2S初始化完成")
+
+    def deinit_i2s(self):
+        """释放I2S总线"""
+        if self.audio_out:
+            self.audio_out.deinit()
+            self.audio_out = None
+            print("扬声器I2S已释放")
 
     def set_volume(self, level):
         """

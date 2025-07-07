@@ -159,9 +159,9 @@ class LVGL_Display:
         title = lv.label(scr)
         title.set_text(title_text)
         try:
-            title.set_style_text_font(lv.font_montserrat_22, 0)
-        except:
-            print("无法设置大字体，使用默认字体")
+            title.set_style_text_font(lv.font_montserrat_16, 0)
+        except Exception as e:
+            print(f"无法设置大字体，使用默认字体: {e}")
         title.set_style_text_color(lv.color_hex(0x303F9F), 0)
         title.align(lv.ALIGN.TOP_MID, 0, 10)
         
