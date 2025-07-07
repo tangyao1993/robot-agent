@@ -65,7 +65,7 @@ def main():
             connect_websocket_and_register(net_manager, display_controller, registrar, client_tools)
             
             # 录制、发送并处理响应
-            handle_recording_and_streaming(display_controller, net_manager, microphone)
+            handle_recording_and_streaming(display_controller, net_manager, microphone,speaker)
             
             display_controller.set_content(f"IP: {net_manager.get_ip()}\n按BOOT键开始录音")
 
@@ -86,7 +86,7 @@ def main():
             import machine
             machine.reset()
 
-def handle_recording_and_streaming(display_controller, net_manager, microphone):
+def handle_recording_and_streaming(display_controller, net_manager, microphone,speaker):
     """录制、流式传输音频、接收并处理服务器响应"""
     
     # 切换到聆听状态
@@ -129,6 +129,7 @@ def handle_recording_and_streaming(display_controller, net_manager, microphone):
         raw_data = net_manager.receive_data()
         if raw_data:
             try:
+                print(f"服务器->设备: {raw_data}")
                 text_data = raw_data.decode('utf-8').strip()
                 # 2. 解析JSON
                 response_json = json.loads(text_data)

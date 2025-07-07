@@ -5,7 +5,7 @@ import tempfile
 # 获取脚本所在的目录
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
-# 更新文件列表，移除已删除的文件，添加LVGL相关文件
+# 更新文件列表
 files_to_upload = [
     "colors.py",
     "device_registrar.py",
@@ -32,7 +32,7 @@ try:
     # 执行单个rshell会话中的所有命令
     print("开始上传文件到ESP32...")
     cmd = f"rshell -p COM4 -f {cmd_file_path}"
-    subprocess.run(cmd, shell=True, cwd=script_dir)
+    subprocess.run(cmd, shell=True, cwd=script_dir, check=True)
     print("文件上传完成!")
 finally:
     # 删除临时文件
