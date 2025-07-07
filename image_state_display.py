@@ -118,7 +118,7 @@ class ImageStateDisplay:
             return
 
         now = time.ticks_ms()
-        blink_interval = 3000  # 每3秒眨一次眼
+        blink_interval = 1500  # 每1.5秒眨一次眼
         blink_duration = 200   # 闭眼持续0.2秒
 
         if not self.is_eye_closed:

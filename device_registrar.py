@@ -35,7 +35,7 @@ class DeviceRegistrar:
                 return None
         return self.mac_addr
 
-    def register_tools(self, tools):
+    async def register_tools(self, tools):
         """
         向服务器注册客户端具备的工具。
 
@@ -61,7 +61,8 @@ class DeviceRegistrar:
             "id": f"client-reg-{mac}"
         })
 
-        if not self.net_manager.send_text_data(registration_msg):
+        # 使用await调用异步发送方法
+        if not await self.net_manager.send_text_data(registration_msg):
             self.display.update_state("cry")
             self.display.set_content("工具注册失败！")
             return False
