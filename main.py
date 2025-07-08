@@ -52,23 +52,25 @@ async def websocket_listener_task(net_manager, display_controller, speaker):
             # --- 状态机 ---
             if is_streaming_audio:
                 # --- 音频流处理模式 ---
+                
+                # 关键修复：优先检查空字节的结束信号，这是最高优先级的消息。
+                if isinstance(raw_data, bytes) and len(raw_data) == 0:
+                    print("服务器->设备: [音频流结束]")
+                    speaker.stop()
+                    display_controller.update_state("idle")
+                    is_streaming_audio = False
+                    continue
+
                 # 在此模式下，我们只接受二进制数据作为音频块。任何文本消息都将被忽略。
                 try:
                     # 尝试解码。如果成功，说明是文本消息，应忽略。
                     text_for_check = raw_data.decode('utf-8')
                     print(f"信息: 在音频流期间收到意外的文本消息，已忽略: {text_for_check}")
-                    continue
                 except (UnicodeError, ValueError):
                     # 解码失败，说明是二进制数据，正是我们需要的音频。
-                    if len(raw_data) > 0:
-                        speaker.play_audio_chunk(raw_data, is_stereo=False)
-                    else:
-                        # 空字节流表示音频流结束
-                        print("服务器->设备: [音频流结束]")
-                        speaker.stop()
-                        display_controller.update_state("idle")
-                        is_streaming_audio = False
-                    continue
+                    speaker.play_audio_chunk(raw_data, is_stereo=False)
+                # 无论结果如何，处理完后都继续等待下一块音频/结束信号
+                continue
 
             # --- JSON消息处理模式 ---
             # 仅在非音频流模式下处理文本消息
@@ -140,11 +142,9 @@ async def interaction_handler_task(button, net_manager, microphone, speaker, dis
             continue
 
         # 3. 开始录音和流式传输
-        display_controller.update_state("amazed")
-        display_controller.set_content("聆听中...")
         
         try:
-            for audio_chunk in microphone.stream_audio(3):
+            for audio_chunk in microphone.stream_audio(2):
                 # lv.task_handler() 在其自己的任务中运行，这里不再需要
                 if not await net_manager.send_binary_data(audio_chunk):
                     display_controller.update_state("cry")

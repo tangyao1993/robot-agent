@@ -32,12 +32,14 @@ class Microphone:
         self.ws_pin = Pin(ws_pin)
         self.sdout_pin = Pin(sdout_pin)
         self.i2s = None
+        # 修改：在对象创建时就初始化I2S
+        self.i2s = self._init_i2s()
 
     def _init_i2s(self):
         """初始化I2S总线"""
-        # 释放之前的I2S实例 (如果有)
+        # 如果已经初始化，则直接返回
         if self.i2s:
-            self.i2s.deinit()
+            return self.i2s
 
         print("正在初始化麦克风I2S...")
         return I2S(
@@ -51,6 +53,13 @@ class Microphone:
             rate=16000,
             ibuf=20000
         )
+
+    def deinit(self):
+        """明确地停用并释放I2S资源。"""
+        if self.i2s:
+            self.i2s.deinit()
+            self.i2s = None
+            print("麦克风I2S已释放")
 
     def analyze_audio(self, buffer, bytes_read):
         """分析音频数据并计算音量电平"""
@@ -137,6 +146,7 @@ class Microphone:
     def stream_audio(self, duration_s, chunk_size=2048):
         """
         以流式方式录制音频，并作为生成器返回数据块。
+        现在假定I2S已在启动时初始化。
 
         Args:
             duration_s (int): 录制时长 (秒).
@@ -145,8 +155,10 @@ class Microphone:
         Yields:
             bytearray: 录制的音频数据块.
         """
-        self.i2s = self._init_i2s()
-        
+        if not self.i2s:
+            print("错误：麦克风I2S未初始化，无法录音。")
+            return
+
         num_samples_total = duration_s * 16000
         total_bytes_to_read = num_samples_total * 2  # 16-bit samples
         bytes_read = 0
@@ -182,11 +194,8 @@ class Microphone:
             print("Audio streaming finished.")
 
         finally:
-            # 确保I2S被正确关闭
-            if self.i2s:
-                self.i2s.deinit()
-                self.i2s = None
-            print("麦克风I2S已释放")
+            # 修改：不再在每次流式传输后关闭I2S，以保持其活动状态
+            print("麦克风: 音频流结束，I2S保持活动。")
 
     def record_audio(self, duration_s, amplify=1.0):
         """
@@ -201,7 +210,9 @@ class Microphone:
         Returns:
             bytearray: 录制的音频数据.
         """
-        self.i2s = self._init_i2s()
+        if not self.i2s:
+            print("错误：麦克风I2S未初始化，无法录音。")
+            return
         
         num_samples = duration_s * 16000
         audio_buffer = bytearray(num_samples * 2) # 16-bit samples

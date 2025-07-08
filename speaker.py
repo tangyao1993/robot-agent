@@ -35,7 +35,7 @@ class Speaker:
         
         self.audio_out = None
         self.is_playing = False
-        self.volume_factor = 1.0
+        self.volume_factor = 0.5
         
         # 修改：在对象创建时立即配置I2S，并在此后保持开启状态
         try:
