@@ -12,7 +12,8 @@ I2S_SD_PIN = 7    # 根据接线图设置
 I2S_SAMPLE_RATE = 16000
 I2S_BITS = 16
 I2S_CHANNELS = 1
-I2S_BUFFER_SIZE = 4096
+# 修改：将I2S缓冲区加倍，以更好地应对网络抖动或数据流不纯导致的延迟，减少噪音。
+I2S_BUFFER_SIZE = 8192
 
 class Speaker:
     """扬声器控制器，用于播放音频"""
@@ -36,19 +37,18 @@ class Speaker:
         self.is_playing = False
         self.volume_factor = 1.0
         
-        # 修改：不再在初始化时立即配置I2S
-        # try:
-        #     self.init_i2s()
-        # except Exception as e:
-        #     print(f"扬声器I2S初始化失败: {e}")
-        #     # 在这里可以添加一些回退逻辑，例如禁用扬声器功能
-        #     self.audio_out = None
+        # 修改：在对象创建时立即配置I2S，并在此后保持开启状态
+        try:
+            self.init_i2s()
+        except Exception as e:
+            print(f"扬声器I2S初始化失败: {e}")
+            self.audio_out = None
 
     def init_i2s(self):
-        """初始化I2S总线为发送(TX)模式"""
-        if self.audio_out:
-            self.deinit_i2s()
-            
+        """初始化I2S总线为发送(TX)模式，如果尚未初始化。"""
+        if self.audio_out is not None:
+            return
+
         print("正在初始化扬声器I2S...")
         self.audio_out = I2S(
             self.i2s_id,
@@ -61,11 +61,10 @@ class Speaker:
             rate=I2S_SAMPLE_RATE,
             ibuf=I2S_BUFFER_SIZE,
         )
-        self.is_playing = True
-        print("扬声器I2S初始化完成")
+        print("扬声器I2S初始化完成，将保持活动状态。")
 
     def deinit_i2s(self):
-        """释放I2S总线"""
+        """明确地释放I2S总线资源。"""
         if self.audio_out:
             self.audio_out.deinit()
             self.audio_out = None
@@ -73,8 +72,10 @@ class Speaker:
             print("扬声器I2S已释放")
 
     def stop(self):
-        """停止播放并释放I2S资源"""
-        self.deinit_i2s()
+        """停止当前音频流，但保持I2S资源开启以备下次使用。"""
+        if self.is_playing:
+            self.is_playing = False
+            print("扬声器: 音频流停止，I2S保持活动。")
 
     def set_volume(self, level):
         """
@@ -124,9 +125,14 @@ class Speaker:
 
     def play_audio_chunk(self, audio_data, is_stereo=False):
         try:
-            # 修改：如果I2S未初始化，则先初始化
+            # 修改：现在假定I2S在启动时已初始化，只需检查是否存在即可。
+            if not self.audio_out:
+                print("错误：扬声器I2S未初始化，无法播放。")
+                return
+
             if not self.is_playing:
-                self.init_i2s()
+                self.is_playing = True
+                print("扬声器: 开始播放音频流...")
 
             # 如果是双声道数据，先转换为单声道
             if is_stereo:

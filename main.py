@@ -38,7 +38,7 @@ async def lvgl_update_task(display_controller):
 
 async def websocket_listener_task(net_manager, display_controller, speaker):
     """监听并处理来自WebSocket的传入消息。"""
-    is_streaming_audio = False  # 新增：用于跟踪音频流状态的状态机变量
+    is_streaming_audio = False
     while True:
         if not net_manager.is_websocket_connected():
             await asyncio.sleep_ms(500)
@@ -46,30 +46,46 @@ async def websocket_listener_task(net_manager, display_controller, speaker):
         
         try:
             raw_data = await net_manager.receive_data()
-            if not raw_data:
+            if raw_data is None:
                 continue
 
+            # --- 状态机 ---
             if is_streaming_audio:
                 # --- 音频流处理模式 ---
-                if len(raw_data) > 0:
-                    speaker.play_audio_chunk(raw_data, is_stereo=False)
-                else:
-                    # 空字节消息表示音频流结束
-                    print("服务器->设备: [音频流结束]")
-                    speaker.stop()  # 新增：释放I2S资源
-                    display_controller.update_state("idle")
-                    is_streaming_audio = False  # 恢复到JSON消息等待模式
-                continue
+                # 在此模式下，我们只接受二进制数据作为音频块。任何文本消息都将被忽略。
+                try:
+                    # 尝试解码。如果成功，说明是文本消息，应忽略。
+                    text_for_check = raw_data.decode('utf-8')
+                    print(f"信息: 在音频流期间收到意外的文本消息，已忽略: {text_for_check}")
+                    continue
+                except (UnicodeError, ValueError):
+                    # 解码失败，说明是二进制数据，正是我们需要的音频。
+                    if len(raw_data) > 0:
+                        speaker.play_audio_chunk(raw_data, is_stereo=False)
+                    else:
+                        # 空字节流表示音频流结束
+                        print("服务器->设备: [音频流结束]")
+                        speaker.stop()
+                        display_controller.update_state("idle")
+                        is_streaming_audio = False
+                    continue
 
             # --- JSON消息处理模式 ---
+            # 仅在非音频流模式下处理文本消息
             try:
-                text_data = raw_data.decode('utf-8').strip()
-                response_json = json.loads(text_data)
+                text_data = raw_data.decode('utf-8')
+                parsed_json = json.loads(text_data)
+                
+                # 必须是字典才能继续处理
+                if not isinstance(parsed_json, dict):
+                    print(f"警告: 收到一个非字典类型的JSON消息，已忽略: {parsed_json}")
+                    continue
+
                 print(f"服务器->设备 (JSON): {text_data}")
 
-                if response_json.get("method") == "mcp/tool/execute":
-                    tool_call_id = response_json.get("id")
-                    params = response_json.get("params", {})
+                if parsed_json.get("method") == "mcp/tool/execute":
+                    tool_call_id = parsed_json.get("id")
+                    params = parsed_json.get("params", {})
                     tool_name = params.get("tool_name")
                     tool_input = params.get("tool_input")
                     
@@ -85,21 +101,21 @@ async def websocket_listener_task(net_manager, display_controller, speaker):
                     print(f"发送工具响应: {response}")
                     await net_manager.send_text_data(json.dumps(response))
 
-                elif response_json.get("method") == "mcp/ai/message":
-                    params = response_json.get("params", {})
+                elif parsed_json.get("method") == "mcp/ai/message":
+                    params = parsed_json.get("params", {})
                     content = params.get("content", "")
                     display_controller.set_content(content)
-                    # display_controller.update_state("speak") # 临时禁用以避免'未知状态'警告
-                    is_streaming_audio = True  # 下一个消息将是音频流
+                    is_streaming_audio = True
                     
-                elif "id" in response_json:
-                    if response_json["id"].startswith("client-reg-"):
+                elif "id" in parsed_json:
+                    if parsed_json["id"].startswith("client-reg-"):
                         print("设备工具注册成功确认！")
                     else:
-                        print(f"收到未知ID的响应: {response_json['id']}")
+                        print(f"收到未知ID的响应: {parsed_json['id']}")
             
             except (UnicodeError, ValueError):
-                print(f"警告: 在等待JSON时收到了无法解析的数据: {raw_data}")
+                 if not is_streaming_audio:
+                    print(f"警告: 在等待JSON时收到了非预期的二进制数据: {raw_data}")
 
         except Exception as e:
             print(f"WebSocket监听器错误: {e}")
