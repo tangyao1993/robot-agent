@@ -7,40 +7,6 @@ client_tools = [
     {
         "type": "function",
         "function": {
-            "name": "amplify_volume",
-            "description": "放大或设置设备的音量",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "level": {
-                        "type": "integer",
-                        "description": "目标的音量级别，必须在 0 到 100 之间"
-                    }
-                },
-                "required": ["level"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "set_screen_brightness",
-            "description": "设置设备的屏幕亮度",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "level": {
-                        "type": "integer",
-                        "description": "目标的亮度级别，必须在 0 到 100 之间"
-                    }
-                },
-                "required": ["level"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "set_virtual_human_expression",
             "description": "设置AI虚拟人的表情",
             "parameters": {
