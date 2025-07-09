@@ -79,24 +79,44 @@ async def lvgl_update_task(display_controller):
 async def audio_player_task(speaker, audio_queue):
     """
     一个专门的后台任务，作为音频播放的消费者。
-    它从异步队列中获取音频块并播放。
-    为了防止长时间阻塞，它会将大块数据分解成小块进行播放。
+    它从异步队列中获取音频块并播放，并处理字节对齐问题。
     """
     SUB_CHUNK_SIZE = 512  # 将大块分解为512字节的小块
+    odd_byte_buffer = bytearray() # 用于暂存未配对的字节
 
     while True:
         try:
             # 阻塞式地等待队列中的下一个音频块
-            audio_chunk = await audio_queue.get()
+            audio_chunk_from_queue = await audio_queue.get()
             
             # 使用一个特殊的哨兵值 (None) 来表示音频流的结束
-            if audio_chunk is None:
+            if audio_chunk_from_queue is None:
                 speaker.stop()
+                # 清理流结束时可能残留的任何字节
+                odd_byte_buffer = bytearray()
+                continue
+
+            # 关键修复：将上一次遗留的字节与当前块合并
+            full_chunk = odd_byte_buffer + audio_chunk_from_queue
+            
+            # 检查合并后的数据块长度是否为奇数
+            if len(full_chunk) % 2 != 0:
+                # 如果是奇数，将最后一个字节存入缓冲区以备下次使用
+                odd_byte_buffer = full_chunk[-1:]
+                chunk_to_process = full_chunk[:-1]
+                # print(f"缓冲了一个奇数字节, 本次处理 {len(chunk_to_process)} 字节")
+            else:
+                # 如果是偶数，则缓冲区清空
+                odd_byte_buffer = bytearray()
+                chunk_to_process = full_chunk
+
+            # 如果处理后没有数据（例如，只收到了1个字节），则等待下一个块
+            if not chunk_to_process:
                 continue
 
             # 将大块分解成小块，在每次小块播放后让出控制权
-            for i in range(0, len(audio_chunk), SUB_CHUNK_SIZE):
-                sub_chunk = audio_chunk[i:i + SUB_CHUNK_SIZE]
+            for i in range(0, len(chunk_to_process), SUB_CHUNK_SIZE):
+                sub_chunk = chunk_to_process[i:i + SUB_CHUNK_SIZE]
                 speaker.play_audio_chunk(sub_chunk, is_stereo=False)
                 # 这是关键：在处理完每个小块后立即让出CPU
                 await asyncio.sleep_ms(0)
@@ -131,12 +151,18 @@ async def websocket_listener_task(net_manager, display_controller, audio_queue, 
                 # 结束帧 (必须是完全匹配的结束标记)
                 if raw_data == AUDIO_STREAM_MARKER:
                     print("服务器->设备: [音频流结束]")
+                    print(f"音频流结束标记: {raw_data.hex()}")
                     await audio_queue.put(None)
                     display_controller.update_state("idle")
                     is_streaming_audio = False
                 
                 # 数据帧 (任何其他的二进制数据)
                 elif isinstance(raw_data, bytes):
+                    # 调试: 打印接收到的音频数据的前10个字节
+                    if len(raw_data) > 0:
+                        print(f"接收到音频数据，大小: {len(raw_data)} 字节, 前10个字节: {raw_data[:min(10, len(raw_data))].hex()}")
+                    else:
+                        print("警告: 接收到空的音频数据块")
                     await audio_queue.put(raw_data)
                     await asyncio.sleep_ms(0)
                 
@@ -148,11 +174,14 @@ async def websocket_listener_task(net_manager, display_controller, audio_queue, 
                 # 开始帧 (必须以开始标记开头)
                 if isinstance(raw_data, bytes) and raw_data.startswith(AUDIO_STREAM_MARKER):
                     print("服务器->设备: [音频流开始]")
+                    print(f"音频流开始标记: {AUDIO_STREAM_MARKER.hex()}")
+                    print(f"收到的完整数据大小: {len(raw_data)} 字节")
                     is_streaming_audio = True
                     display_controller.update_state("amazed")
                     
                     audio_chunk = raw_data[len(AUDIO_STREAM_MARKER):]
                     if audio_chunk:
+                        print(f"首个音频块大小: {len(audio_chunk)} 字节, 前10个字节: {audio_chunk[:min(10, len(audio_chunk))].hex()}")
                         await audio_queue.put(audio_chunk)
                         await asyncio.sleep_ms(0)
 

@@ -133,7 +133,7 @@ class Speaker:
             if not self.is_playing:
                 self.is_playing = True
                 print("扬声器: 开始播放音频流...")
-
+                
             # 如果是双声道数据，先转换为单声道
             if is_stereo:
                 audio_data = self.convert_stereo_to_mono(audio_data)
