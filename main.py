@@ -70,7 +70,7 @@ async def websocket_listener_task(net_manager, display_controller, speaker):
                     
                     print("服务器->设备: [音频流开始]")
                     is_streaming_audio = True
-                    display_controller.update_state("speak")
+                    display_controller.update_state("Amazed")
                     
                     audio_chunk = raw_data[len(AUDIO_STREAM_MARKER):]
                     if audio_chunk:

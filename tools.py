@@ -3,25 +3,56 @@
 """
 
 # 定义客户端支持的工具
-client_tools = [
-    {
-        "type": "function",
-        "function": {
-            "name": "set_virtual_human_expression",
-            "description": "设置AI虚拟人的表情",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "expression": {
-                        "type": "string",
-                        "description": "要设置的表情",
-                        "enum": ["close_eyes_smile", "close_eyes", "amazed", "smile", "cry", "idle"]
-                    }
-                },
-                "required": ["expression"]
+set_virtual_human_expression_declaration = {
+    "name": "set_virtual_human_expression",
+    "description": "设置AI虚拟人的表情",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "expression": {
+                "type": "string",
+                "description": "要设置的表情",
+                "enum": ["close_eyes_smile", "close_eyes", "amazed", "smile", "cry", "idle"]
             }
-        }
+        },
+        "required": ["expression"]
     }
+}
+
+amplify_volume_declaration = {
+    "name": "amplify_volume",
+    "description": "设置设备音量",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "level": {
+                "type": "integer",
+                "description": "音量大小，从0到100。0为静音，100为最大音量。"
+            }
+        },
+        "required": ["level"]
+    }
+}
+
+set_screen_brightness_declaration = {
+    "name": "set_screen_brightness",
+    "description": "设置屏幕亮度",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "level": {
+                "type": "integer",
+                "description": "屏幕亮度，从0到100。0为最暗，100为最亮。"
+            }
+        },
+        "required": ["level"]
+    }
+}
+
+client_tools = [
+    set_virtual_human_expression_declaration,
+    amplify_volume_declaration,
+    set_screen_brightness_declaration,
 ]
 
 # 工具的具体实现
