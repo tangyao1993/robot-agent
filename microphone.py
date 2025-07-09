@@ -145,15 +145,7 @@ class Microphone:
 
     def stream_audio(self, duration_s, chunk_size=2048):
         """
-        以流式方式录制音频，并作为生成器返回数据块。
-        现在假定I2S已在启动时初始化。
-
-        Args:
-            duration_s (int): 录制时长 (秒).
-            chunk_size (int): 每个数据块的大小 (字节).
-
-        Yields:
-            bytearray: 录制的音频数据块.
+        以流式方式录制音频，并作为同步生成器返回数据块。
         """
         if not self.i2s:
             print("错误：麦克风I2S未初始化，无法录音。")
@@ -173,28 +165,20 @@ class Microphone:
                 audio_chunk = bytearray(read_size)
                 mv = memoryview(audio_chunk)
                 
-                # 从I2S读取数据
-                num_read_in_chunk = 0
-                while num_read_in_chunk < read_size:
-                    bytes_just_read = self.i2s.readinto(mv[num_read_in_chunk:])
-                    if bytes_just_read > 0:
-                        num_read_in_chunk += bytes_just_read
-                    else:
-                        # 如果没有读取到数据，短暂休眠
-                        time.sleep_ms(1)
+                # 从I2S读取数据，这是一个阻塞操作
+                num_read_in_chunk = self.i2s.readinto(mv)
 
-                bytes_read += num_read_in_chunk
-                
-                # 返回读取到的数据块
-                if num_read_in_chunk < read_size:
-                    yield audio_chunk[:num_read_in_chunk]
-                else:
-                    yield audio_chunk
+                if num_read_in_chunk > 0:
+                    bytes_read += num_read_in_chunk
+                    # 只返回实际读取到的部分
+                    if num_read_in_chunk < read_size:
+                        yield mv[:num_read_in_chunk]
+                    else:
+                        yield mv
             
             print("Audio streaming finished.")
 
         finally:
-            # 修改：不再在每次流式传输后关闭I2S，以保持其活动状态
             print("麦克风: 音频流结束，I2S保持活动。")
 
     def record_audio(self, duration_s, amplify=1.0):

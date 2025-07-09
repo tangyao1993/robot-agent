@@ -39,6 +39,8 @@ async def lvgl_update_task(display_controller):
 async def websocket_listener_task(net_manager, display_controller, speaker):
     """监听并处理来自WebSocket的传入消息。"""
     is_streaming_audio = False
+    AUDIO_STREAM_MARKER = b'\x01'
+
     while True:
         if not net_manager.is_websocket_connected():
             await asyncio.sleep_ms(500)
@@ -49,75 +51,86 @@ async def websocket_listener_task(net_manager, display_controller, speaker):
             if raw_data is None:
                 continue
 
-            # --- 状态机 ---
-            if is_streaming_audio:
-                # --- 音频流处理模式 ---
-                
-                # 关键修复：优先检查空字节的结束信号，这是最高优先级的消息。
-                if isinstance(raw_data, bytes) and len(raw_data) == 0:
-                    print("服务器->设备: [音频流结束]")
-                    speaker.stop()
-                    display_controller.update_state("idle")
-                    is_streaming_audio = False
+            # --- Protocol-based State Machine ---
+            if isinstance(raw_data, bytes):
+                # Case 1: End frame (marker only)
+                if raw_data == AUDIO_STREAM_MARKER:
+                    if is_streaming_audio:
+                        print("服务器->设备: [音频流结束]")
+                        speaker.stop()
+                        display_controller.update_state("idle")
+                        is_streaming_audio = False
                     continue
 
-                # 在此模式下，我们只接受二进制数据作为音频块。任何文本消息都将被忽略。
+                # Case 2: Start frame (marker + data)
+                if raw_data.startswith(AUDIO_STREAM_MARKER):
+                    # 如果之前意外地在播放，先停掉
+                    if is_streaming_audio:
+                         speaker.stop()
+                    
+                    print("服务器->设备: [音频流开始]")
+                    is_streaming_audio = True
+                    display_controller.update_state("speak")
+                    
+                    audio_chunk = raw_data[len(AUDIO_STREAM_MARKER):]
+                    if audio_chunk:
+                        speaker.play_audio_chunk(audio_chunk, is_stereo=False)
+                    continue
+
+                # Case 3: Data frame (only if we are already in audio stream mode)
+                if is_streaming_audio:
+                    speaker.play_audio_chunk(raw_data, is_stereo=False)
+                    continue
+
+            # --- JSON消息处理 (仅在非音频流模式下) ---
+            if not is_streaming_audio:
                 try:
-                    # 尝试解码。如果成功，说明是文本消息，应忽略。
+                    text_data = raw_data.decode('utf-8')
+                    parsed_json = json.loads(text_data)
+                    
+                    if not isinstance(parsed_json, dict):
+                        print(f"警告: 收到一个非字典类型的JSON消息，已忽略: {parsed_json}")
+                        continue
+
+                    print(f"服务器->设备 (JSON): {text_data}")
+
+                    if parsed_json.get("method") == "mcp/tool/execute":
+                        tool_call_id = parsed_json.get("id")
+                        params = parsed_json.get("params", {})
+                        tool_name = params.get("tool_name")
+                        tool_input = params.get("tool_input")
+                        
+                        tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
+                        print(f"执行工具: {tool_name} 工具执行结果: {tool_result}")
+
+                        response = {"jsonrpc": "2.0", "id": tool_call_id}
+                        if tool_result["status"] == "success":
+                            response["result"] = tool_result
+                        else:
+                            response["error"] = {"code": -32000, "message": tool_result["message"]}
+                        
+                        print(f"发送工具响应: {response}")
+                        await net_manager.send_text_data(json.dumps(response))
+
+                    elif parsed_json.get("method") == "mcp/ai/message":
+                        params = parsed_json.get("params", {})
+                        content = params.get("content", "")
+                        display_controller.set_content(content)
+                        # CRITICAL: 不再通过此消息设置音频状态
+                        
+                    elif "id" in parsed_json and parsed_json["id"].startswith("client-reg-"):
+                        print("设备工具注册成功确认！")
+                
+                except (UnicodeError, ValueError):
+                    print(f"警告: 在等待JSON时收到了非预期的二进制数据，已忽略。")
+            
+            # 如果正在播放音频，但收到了文本(或其他非字节)消息，则忽略
+            elif is_streaming_audio: 
+                 try:
                     text_for_check = raw_data.decode('utf-8')
                     print(f"信息: 在音频流期间收到意外的文本消息，已忽略: {text_for_check}")
-                except (UnicodeError, ValueError):
-                    # 解码失败，说明是二进制数据，正是我们需要的音频。
-                    speaker.play_audio_chunk(raw_data, is_stereo=False)
-                # 无论结果如何，处理完后都继续等待下一块音频/结束信号
-                continue
-
-            # --- JSON消息处理模式 ---
-            # 仅在非音频流模式下处理文本消息
-            try:
-                text_data = raw_data.decode('utf-8')
-                parsed_json = json.loads(text_data)
-                
-                # 必须是字典才能继续处理
-                if not isinstance(parsed_json, dict):
-                    print(f"警告: 收到一个非字典类型的JSON消息，已忽略: {parsed_json}")
-                    continue
-
-                print(f"服务器->设备 (JSON): {text_data}")
-
-                if parsed_json.get("method") == "mcp/tool/execute":
-                    tool_call_id = parsed_json.get("id")
-                    params = parsed_json.get("params", {})
-                    tool_name = params.get("tool_name")
-                    tool_input = params.get("tool_input")
-                    
-                    tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
-                    print(f"执行工具: {tool_name} 工具执行结果: {tool_result}")
-
-                    response = {"jsonrpc": "2.0", "id": tool_call_id}
-                    if tool_result["status"] == "success":
-                        response["result"] = tool_result
-                    else:
-                        response["error"] = {"code": -32000, "message": tool_result["message"]}
-                    
-                    print(f"发送工具响应: {response}")
-                    await net_manager.send_text_data(json.dumps(response))
-
-                elif parsed_json.get("method") == "mcp/ai/message":
-                    params = parsed_json.get("params", {})
-                    content = params.get("content", "")
-                    display_controller.set_content(content)
-                    is_streaming_audio = True
-                    
-                elif "id" in parsed_json:
-                    if parsed_json["id"].startswith("client-reg-"):
-                        print("设备工具注册成功确认！")
-                    else:
-                        print(f"收到未知ID的响应: {parsed_json['id']}")
-            
-            except (UnicodeError, ValueError):
-                 if not is_streaming_audio:
-                    print(f"警告: 在等待JSON时收到了非预期的二进制数据: {raw_data}")
+                 except (UnicodeError, ValueError):
+                    pass # 忽略无法解码的二进制数据
 
         except Exception as e:
             print(f"WebSocket监听器错误: {e}")
@@ -144,13 +157,16 @@ async def interaction_handler_task(button, net_manager, microphone, speaker, dis
         # 3. 开始录音和流式传输
         
         try:
-            for audio_chunk in microphone.stream_audio(2):
-                # lv.task_handler() 在其自己的任务中运行，这里不再需要
+            # 创建一个同步生成器
+            audio_generator = microphone.stream_audio(2)
+            for audio_chunk in audio_generator:
                 if not await net_manager.send_binary_data(audio_chunk):
                     display_controller.update_state("cry")
                     display_controller.set_content("音频发送失败")
                     net_manager.close()
                     break
+                # 关键：在每次发送后，立即让出控制权给其他任务
+                await asyncio.sleep_ms(0)
             else: # for循环正常结束后执行
                 await net_manager.send_binary_data(b'') # 发送结束信号
                 display_controller.update_state("idle")
