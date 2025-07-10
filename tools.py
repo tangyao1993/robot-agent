@@ -6,6 +6,8 @@
 set_virtual_human_expression_declaration = {
     "name": "set_virtual_human_expression",
     "description": "设置AI虚拟人的表情",
+    "main_type": "remote",
+    "sub_type": "control",
     "parameters": {
         "type": "object",
         "properties": {
@@ -16,12 +18,14 @@ set_virtual_human_expression_declaration = {
             }
         },
         "required": ["expression"]
-    }
+    },
 }
 
 amplify_volume_declaration = {
     "name": "amplify_volume",
     "description": "设置设备音量",
+    "main_type": "remote",
+    "sub_type": "control",
     "parameters": {
         "type": "object",
         "properties": {
@@ -37,6 +41,8 @@ amplify_volume_declaration = {
 set_screen_brightness_declaration = {
     "name": "set_screen_brightness",
     "description": "设置屏幕亮度",
+    "main_type": "remote",
+    "sub_type": "control",
     "parameters": {
         "type": "object",
         "properties": {

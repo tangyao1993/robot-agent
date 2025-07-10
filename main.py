@@ -158,11 +158,9 @@ async def websocket_listener_task(net_manager, display_controller, audio_queue, 
                 
                 # 数据帧 (任何其他的二进制数据)
                 elif isinstance(raw_data, bytes):
-                    # 调试: 打印接收到的音频数据的前10个字节
-                    if len(raw_data) > 0:
-                        print(f"接收到音频数据，大小: {len(raw_data)} 字节, 前10个字节: {raw_data[:min(10, len(raw_data))].hex()}")
-                    else:
+                    if not len(raw_data) > 0:
                         print("警告: 接收到空的音频数据块")
+                        continue
                     await audio_queue.put(raw_data)
                     await asyncio.sleep_ms(0)
                 
@@ -181,7 +179,6 @@ async def websocket_listener_task(net_manager, display_controller, audio_queue, 
                     
                     audio_chunk = raw_data[len(AUDIO_STREAM_MARKER):]
                     if audio_chunk:
-                        print(f"首个音频块大小: {len(audio_chunk)} 字节, 前10个字节: {audio_chunk[:min(10, len(audio_chunk))].hex()}")
                         await audio_queue.put(audio_chunk)
                         await asyncio.sleep_ms(0)
 
@@ -265,7 +262,7 @@ async def interaction_handler_task(button, net_manager, microphone, speaker, dis
         
         try:
             # 创建一个同步生成器
-            audio_generator = microphone.stream_audio(2)
+            audio_generator = microphone.stream_audio(1)
             for audio_chunk in audio_generator:
                 if not await net_manager.send_binary_data(audio_chunk):
                     display_controller.update_state("cry")
