@@ -31,7 +31,7 @@ with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.sh') as cmd_fi
 try:
     # 执行单个rshell会话中的所有命令
     print("开始上传文件到ESP32...")
-    cmd = f"rshell -p COM4 -f {cmd_file_path}"
+    cmd = f"rshell -p /dev/cu.usbserial-1440 -f {cmd_file_path}"
     subprocess.run(cmd, shell=True, cwd=script_dir, check=True)
     print("文件上传完成!")
 finally:
