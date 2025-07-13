@@ -213,7 +213,7 @@ async def interaction_handler_task(button, net_manager, microphone, display_cont
 
         try:
             # 使用3.0倍的放大系数来增强录音音量
-            stream_generator = microphone.continuous_stream(amplification_factor=10)
+            stream_generator = microphone.continuous_stream(amplification_factor=5)
             for audio_chunk in stream_generator:
                 if stop_recording_event.is_set():
                     print("检测到停止事件，正在停止录音...")
