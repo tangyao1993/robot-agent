@@ -1,8 +1,8 @@
 擦除 Flash (推荐):
-python -m esptool --chip esp32s3 --port COM4 erase_flash
+python -m esptool --chip esp32s3 --port /dev/tty.usbmodem14401 erase_flash
 
 烧录固件:
-python -m esptool --chip esp32s3 --port COM4 write_flash -z 0 D:\Desktop\lvgl_micropy_ESP32_GENERIC_S3-SPIRAM_OCT-16.bin
+python -m esptool --chip esp32s3 --port /dev/tty.usbmodem14401 write_flash -z 0 firmware/lvgl_micropy_ESP32_GENERIC_S3-SPIRAM_OCT-16.bin
 
 python -m esptool flash_id
 

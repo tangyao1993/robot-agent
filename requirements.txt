@@ -1,2 +1,3 @@
 rshell
 pyreadline3
+esptool
