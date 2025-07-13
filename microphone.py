@@ -62,7 +62,7 @@ class Microphone:
             self.i2s = None
             print("麦克风I2S已释放")
 
-    def continuous_stream(self, chunk_size=2048):
+    def continuous_stream(self, chunk_size=2048, amplification_factor=1.0):
         """
         一个同步生成器，持续不断地从麦克风读取音频数据块。
         调用者需要在循环中手动让出CPU控制权 (e.g., await asyncio.sleep_ms(0)).
@@ -71,7 +71,7 @@ class Microphone:
             print("错误：麦克风I2S未初始化，无法开始流式传输。")
             return
 
-        print("持续音频流开始...")
+        print(f"持续音频流开始... 放大系数: {amplification_factor}")
         try:
             while True:
                 audio_chunk = bytearray(chunk_size)
@@ -80,10 +80,16 @@ class Microphone:
                 num_read = self.i2s.readinto(mv)
 
                 if num_read > 0:
+                    chunk_to_yield = mv[:num_read]
+                    
+                    # 如果需要，进行放大
+                    if amplification_factor > 1.0:
+                        chunk_to_yield = self.amplify_audio_data(bytearray(chunk_to_yield), amplification_factor)
+                    
                     if num_read < chunk_size:
-                        yield mv[:num_read]
+                        yield chunk_to_yield[:num_read]
                     else:
-                        yield mv
+                        yield chunk_to_yield
         except Exception as e:
             print(f"音频流生成时出错: {e}")
         finally:
