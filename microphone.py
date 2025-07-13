@@ -3,6 +3,7 @@ import time
 import math
 import os
 import array
+import asyncio
 
 # 麦克风配置
 I2S_ID = 1  # 修改：为麦克风分配I2S总线1
@@ -60,6 +61,33 @@ class Microphone:
             self.i2s.deinit()
             self.i2s = None
             print("麦克风I2S已释放")
+
+    def continuous_stream(self, chunk_size=2048):
+        """
+        一个同步生成器，持续不断地从麦克风读取音频数据块。
+        调用者需要在循环中手动让出CPU控制权 (e.g., await asyncio.sleep_ms(0)).
+        """
+        if not self.i2s:
+            print("错误：麦克风I2S未初始化，无法开始流式传输。")
+            return
+
+        print("持续音频流开始...")
+        try:
+            while True:
+                audio_chunk = bytearray(chunk_size)
+                mv = memoryview(audio_chunk)
+                
+                num_read = self.i2s.readinto(mv)
+
+                if num_read > 0:
+                    if num_read < chunk_size:
+                        yield mv[:num_read]
+                    else:
+                        yield mv
+        except Exception as e:
+            print(f"音频流生成时出错: {e}")
+        finally:
+            print("持续音频流结束。")
 
     def analyze_audio(self, buffer, bytes_read):
         """分析音频数据并计算音量电平"""
