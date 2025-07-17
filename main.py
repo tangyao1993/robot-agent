@@ -115,21 +115,8 @@ async def _handle_json_message(json_data, net_manager, display_controller, speak
     method = json_data.get("method")
     params = json_data.get("params", {})
 
-    if method == "mcp/v2/audio/stream_start":
-        audio_type = params.get("audio_type", "final_tts")
-        post_playback_action = params.get("post_playback_action", "return_to_listening")
-        
-        print(f"音频流开始: 类型={audio_type}, 下一步={post_playback_action}")
-        
-        if audio_type == "interim_tts":
-            display_controller.update_state("idle")
-            display_controller.set_content("思考中...")
-            current_state = STATE_THINKING
-        else:
-            display_controller.update_state("amazed")
-            display_controller.set_content("...")
-            current_state = STATE_SPEAKING
-        return True, post_playback_action
+    if method == "mcp/server/start_audio":
+        return True
 
     elif method == "mcp/audio/stop_stream":
         print("服务器->设备: [VAD停止录音指令]")
@@ -150,10 +137,12 @@ async def _handle_json_message(json_data, net_manager, display_controller, speak
     
     elif json_data.get("id", "").startswith("client-reg-"):
         print("设备工具注册成功确认！")
-        
+    elif method == "mcp/server/end_audio":
+        current_state = STATE_LISTENING
+        return False
     return None
 
-async def _handle_binary_message(raw_data, audio_queue, post_playback_action):
+async def _handle_binary_message(raw_data, audio_queue):
     """处理二进制格式的WebSocket消息（通常是音频流）。
     返回更新后的 is_streaming_audio 状态。
     """
@@ -166,23 +155,13 @@ async def _handle_binary_message(raw_data, audio_queue, post_playback_action):
         return True  # 流仍在继续
     else:
         # 0长度的二进制帧代表音频流结束
-        print(f"音频流结束。下一步: {post_playback_action}")
-        await audio_queue.put(None)
-        
-        if post_playback_action == "return_to_listening":
-            current_state = STATE_LISTENING
-        elif post_playback_action == "standby":
-            print("动作: standby，保持当前状态")
-        else:
-            current_state = STATE_IDLE
-            
+        await audio_queue.put(None)            
         return False # 流已结束
 
 async def websocket_listener_task(net_manager, display_controller, audio_queue, speaker):
     global current_state
     
     is_streaming_audio = False
-    current_post_playback_action = "return_to_listening"
 
     while True:
         if not net_manager.is_websocket_connected():
@@ -202,12 +181,12 @@ async def websocket_listener_task(net_manager, display_controller, audio_queue, 
                 # --- 调用JSON处理器 ---
                 stream_state = await _handle_json_message(json_data, net_manager, display_controller, speaker)
                 if stream_state:
-                    is_streaming_audio, current_post_playback_action = stream_state
+                    is_streaming_audio = stream_state
 
             except ValueError:
                 # --- 调用二进制数据处理器 ---
                 if is_streaming_audio:
-                    is_streaming_audio = await _handle_binary_message(raw_data, audio_queue, current_post_playback_action)
+                    is_streaming_audio = await _handle_binary_message(raw_data, audio_queue)
                 else:
                     print(f"警告: 收到意外的二进制数据（长度: {len(raw_data)}），已忽略。")
 
