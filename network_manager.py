@@ -5,9 +5,9 @@ import ssl
 import uasyncio as asyncio # 导入uasyncio
 
 # --- WiFi 和 服务器配置 ---
-WIFI_SSID = "CMCC-esdp-5G"
+WIFI_SSID = "CMCC-esdp"
 WIFI_PASSWORD = "a9akt5aw"
-SERVER_IP = "192.168.31.200"
+SERVER_IP = "192.168.1.3"
 SERVER_PORT = 8888
 WS_PATH = "/ws"  # WebSocket路径，根据服务器配置调整
 
