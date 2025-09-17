@@ -1,376 +1,230 @@
-import gc
+"""
+简化的客户端主程序
+专注于基本的语音聊天功能
+"""
+
 import json
-import sys
 import uasyncio as asyncio
-from collections import deque
 from machine import Pin
-import lvgl as lv
 import time
 
-from network_manager import NetworkManager, SERVER_IP, SERVER_PORT, WS_PATH
+from network_manager import NetworkManager
 from microphone import Microphone
 from device_registrar import DeviceRegistrar
-from tools import client_tools, handle_tool_call
 from speaker import Speaker
 from image_state_display import ImageStateDisplay
 
-# 状态定义
+# 简化的状态定义
 STATE_IDLE = 0
 STATE_LISTENING = 1
-STATE_THINKING = 2
-STATE_SPEAKING = 3
+STATE_SPEAKING = 2
 
-current_state = STATE_IDLE
-state_changed_event = asyncio.Event()
-stop_recording_event = asyncio.Event()
-
-class AsyncQueue:
-    def __init__(self, maxsize=20):
-        self.maxsize = maxsize
-        self._queue = deque((), maxsize)
-        self._not_empty = asyncio.Event()
-        self._not_full = asyncio.Event()
-        self._not_full.set()
-
-    def full(self):
-        return len(self._queue) >= self.maxsize
-
-    def empty(self):
-        return not self._queue
-
-    async def put(self, item):
-        while self.full():
-            self._not_full.clear()
-            await self._not_full.wait()
+class RobotClient:
+    """简化的机器人客户端"""
+    
+    def __init__(self):
+        self.current_state = STATE_IDLE
+        self.network_manager = NetworkManager()
+        self.microphone = Microphone()
+        self.speaker = Speaker()
+        self.display = ImageStateDisplay()
+        self.device_registrar = DeviceRegistrar()
         
-        self._queue.append(item)
-        self._not_empty.set()
-
-    async def get(self):
-        while self.empty():
-            self._not_empty.clear()
-            await self._not_empty.wait()
-            
-        item = self._queue.popleft()
-        self._not_full.set()
+        # 事件
+        self.state_changed_event = asyncio.Event()
+        self.stop_recording_event = asyncio.Event()
+        self.audio_queue = []
         
-        return item
-
-async def connect_websocket_and_register(net_manager, display_controller, registrar, tools):
-    if not net_manager.is_websocket_connected():
-        display_controller.set_content("正在连接服务器...")
-        if not await net_manager.connect_websocket(SERVER_IP, SERVER_PORT, WS_PATH):
-            display_controller.update_state("cry")
-            display_controller.set_content("服务器连接失败！")
-            return False
-        await registrar.register_tools(tools)
-    return True
-
-async def lvgl_update_task(display_controller):
-    while True:
-        display_controller.handle_blink()
-        lv.task_handler()
-        await asyncio.sleep_ms(50)
-
-async def audio_player_task(speaker, audio_queue):
-    SUB_CHUNK_SIZE = 512
-    odd_byte_buffer = bytearray()
-
-    while True:
-        try:
-            audio_chunk_from_queue = await audio_queue.get()
-            
-            if audio_chunk_from_queue is None:
-                speaker.stop()
-                odd_byte_buffer = bytearray()
-                continue
-
-            full_chunk = odd_byte_buffer + audio_chunk_from_queue
-            
-            if len(full_chunk) % 2 != 0:
-                odd_byte_buffer = full_chunk[-1:]
-                chunk_to_process = full_chunk[:-1]
-            else:
-                odd_byte_buffer = bytearray()
-                chunk_to_process = full_chunk
-
-            if not chunk_to_process:
-                continue
-
-            for i in range(0, len(chunk_to_process), SUB_CHUNK_SIZE):
-                sub_chunk = chunk_to_process[i:i + SUB_CHUNK_SIZE]
-                speaker.play_audio_chunk(sub_chunk, is_stereo=False)
-                await asyncio.sleep_ms(0)
-
-        except Exception as e:
-            print(f"音频播放器任务错误: {e}")
-
-async def _handle_json_message(json_data, net_manager, display_controller, speaker):
-    """处理JSON格式的WebSocket消息。
-    如果消息是流开始指令，则返回新的流状态；否则返回None。
-    """
-    global current_state, stop_recording_event
-    
-    print(f"=========收到服务器JSON消息: {json_data}")
-    method = json_data.get("method")
-    params = json_data.get("params", {})
-
-    if method == "mcp/server/start_audio":
-        print("服务器->设备: [音频流开始]")
-        current_state = STATE_SPEAKING
-        return True
-
-    elif method == "mcp/audio/stop_stream":
-        print("服务器->设备: [VAD停止录音指令]")
-        stop_recording_event.set()
-    
-    elif method == "mcp/tool/execute":
-        tool_call_id = json_data.get("id")
-        tool_name = params.get("tool_name")
-        tool_input = params.get("tool_input")
+        # 按钮
+        self.button = Pin(0, Pin.IN, Pin.PULL_UP)  # BOOT按键
         
-        tool_result = handle_tool_call(tool_name, tool_input, display_controller, speaker)
-        response = {"jsonrpc": "2.0", "id": tool_call_id}
-        if tool_result["status"] == "success":
-            response["result"] = tool_result
-        else:
-            response["error"] = {"code": -32000, "message": tool_result["message"]}
-        await net_manager.send_text_data(json.dumps(response))
+    async def connect_to_server(self):
+        """连接到服务器"""
+        print("正在连接到服务器...")
+        await self.network_manager.connect()
+        
+        # 注册设备
+        await self.device_registrar.register_device(
+            self.network_manager, 
+            client_tools=[]  # 简化版本，不注册工具
+        )
+        
+        print("设备注册完成")
     
-    elif json_data.get("id", "").startswith("client-reg-"):
-        print("设备工具注册成功确认！")
-    elif method == "mcp/server/end_audio":
-        print("服务器->设备: [结束音频指令]")
-        stop_recording_event.set()
-        return False
-    return None
-
-async def _handle_binary_message(raw_data, audio_queue):
-    """处理二进制格式的WebSocket消息（通常是音频流）。
-    返回更新后的 is_streaming_audio 状态。
-    """
-    global current_state
+    async def handle_idle_state(self):
+        """处理待机状态"""
+        self.display.update_state("idle")
+        self.display.set_content("请按BOOT键唤醒")
+        
+        while self.current_state == STATE_IDLE:
+            if self.button.value() == 0:  # 按键按下
+                await asyncio.sleep_ms(50)  # 防抖
+                if self.button.value() == 0:
+                    print("状态切换: IDLE -> LISTENING")
+                    self.current_state = STATE_LISTENING
+                    self.state_changed_event.set()
+                    return
+            
+            await asyncio.sleep_ms(100)
     
-    print(f"=========收到服务器二进制数据，长度: {len(raw_data)}")
-    
-    if len(raw_data) > 0:
-        await audio_queue.put(raw_data)
-        return True  # 流仍在继续
-    else:
-        # 0长度的二进制帧代表音频流结束
-        await audio_queue.put(None)
-        print("服务器->设备: [音频流结束]")
-        current_state = STATE_IDLE
-        return False # 流已结束
-
-async def websocket_listener_task(net_manager, display_controller, audio_queue, speaker):
-    global current_state
-    
-    is_streaming_audio = False
-
-    while True:
-        if not net_manager.is_websocket_connected():
-            await asyncio.sleep_ms(500)
-            continue
+    async def handle_listening_state(self):
+        """处理聆听状态"""
+        self.display.update_state("smile")
+        self.display.set_content("正在聆听...")
+        
+        # 发送开始录音信号
+        start_signal = {
+            "jsonrpc": "2.0", 
+            "method": "mcp/audio/start_stream", 
+            "params": {}
+        }
+        await self.network_manager.send_text_data(json.dumps(start_signal))
+        print("设备->服务器: [音频流开始信号]")
+        
+        self.stop_recording_event.clear()
+        
+        # 录音超时设置
+        start_time = time.ticks_ms()
+        timeout_ms = 30 * 1000  # 30秒超时
         
         try:
-            raw_data = await net_manager.receive_data()
-            
-            if raw_data is None:
-                continue
-            
-            try:
-                text_data = raw_data.decode('utf-8')
-                json_data = json.loads(text_data)
+            # 开始录音
+            stream_generator = self.microphone.continuous_stream(amplification_factor=5)
+            for audio_chunk in stream_generator:
+                # 检查超时
+                if time.ticks_diff(time.ticks_ms(), start_time) > timeout_ms:
+                    print("聆听超时，返回待机状态。")
+                    await self._send_end_signal("timeout")
+                    self.current_state = STATE_IDLE
+                    return
                 
-                # --- 调用JSON处理器 ---
-                stream_state = await _handle_json_message(json_data, net_manager, display_controller, speaker)
-                if stream_state:
-                    is_streaming_audio = stream_state
-
-            except ValueError:
-                # --- 调用二进制数据处理器 ---
-                if is_streaming_audio:
-                    is_streaming_audio = await _handle_binary_message(raw_data, audio_queue)
-                else:
-                    print(f"警告: 收到意外的二进制数据（长度: {len(raw_data)}），已忽略。")
-
+                # 检查是否需要停止录音
+                if self.stop_recording_event.is_set():
+                    print("停止录音")
+                    break
+                
+                # 发送音频数据
+                await self.network_manager.send_binary_data(audio_chunk)
+                
         except Exception as e:
-            print(f"WebSocket监听器错误: {e}")
-            if is_streaming_audio:
-                await audio_queue.put(None)
-                is_streaming_audio = False
-            display_controller.update_state("cry")
-            display_controller.set_content("连接已断开")
-            net_manager.close()
-            print("连接已关闭，监听任务将退出。")
-            raise
-
-async def handle_idle_state(button, display_controller):
-    """处理待机状态，等待按键唤醒"""
-    display_controller.update_state("idle")
-    display_controller.set_content("请按BOOT键唤醒")
+            print(f"录音错误: {e}")
+        
+        # 发送结束信号
+        await self._send_end_signal("user_complete")
+        
+        # 切换到说话状态（等待服务器响应）
+        print("状态切换: LISTENING -> SPEAKING")
+        self.current_state = STATE_SPEAKING
+        self.state_changed_event.set()
     
-    while True:
-        if button.value() == 0:
-            await asyncio.sleep_ms(50) # 防抖
-            if button.value() == 0:
-                print("状态切换: IDLE -> LISTENING")
-                return STATE_LISTENING
-        await asyncio.sleep_ms(100)
-
-async def handle_listening_state(net_manager, microphone, display_controller):
-    """处理聆听状态，录音并发送数据，并处理超时。"""
-    global current_state
-    display_controller.update_state("smile")
-    display_controller.set_content("正在聆听...")
+    async def _send_end_signal(self, reason):
+        """发送录音结束信号"""
+        end_signal = {
+            "jsonrpc": "2.0", 
+            "method": "mcp/audio/end_stream", 
+            "params": {"reason": reason}
+        }
+        await self.network_manager.send_text_data(json.dumps(end_signal))
+        print(f"设备->服务器: [音频流结束信号 - {reason}]")
     
-    # 启动音频流的信令
-    start_signal = {"jsonrpc": "2.0", "method": "mcp/audio/start_stream", "params": {}}
-    await net_manager.send_text_data(json.dumps(start_signal))
-    print("设备->服务器: [音频流开始信号]")
-    
-    stop_recording_event.clear()
-    
-    # --- 超时逻辑 ---
-    start_time = time.ticks_ms()
-    timeout_ms = 60 * 1000  # 60秒超时
-
-    try:
-        # 使用 amplification_factor 来增强录音音量
-        stream_generator = microphone.continuous_stream(amplification_factor=5)
-        for audio_chunk in stream_generator:
+    async def handle_speaking_state(self):
+        """处理说话状态"""
+        self.display.update_state("speaking")
+        self.display.set_content("正在说话...")
+        
+        # 等待音频数据
+        start_time = time.ticks_ms()
+        timeout_ms = 60 * 1000  # 60秒超时
+        
+        while self.current_state == STATE_SPEAKING:
             # 检查超时
             if time.ticks_diff(time.ticks_ms(), start_time) > timeout_ms:
-                print("聆听超时，返回待机状态。")
-                # 发送流结束信号以通知服务器
-                end_signal = {"jsonrpc": "2.0", "method": "mcp/audio/end_stream", "params": {"reason": "timeout"}}
-                await net_manager.send_text_data(json.dumps(end_signal))
-                return STATE_IDLE
-
-            # 检查是否有来自服务器的停止指令
-            if stop_recording_event.is_set():
-                print("收到服务器停止指令，进入思考状态。")
-                # 录音已经由服务器的VAD判断结束，所以切换到思考状态
-                return STATE_THINKING
+                print("说话状态超时，返回待机状态。")
+                self.current_state = STATE_IDLE
+                return
             
-            # 发送音频数据
-            if net_manager.is_websocket_connected():
-                await net_manager.send_binary_data(audio_chunk)
-            else:
-                print("连接已断开，停止发送音频。")
-                return STATE_IDLE # 或者其他错误处理状态
+            # 检查是否有音频数据
+            if self.audio_queue:
+                audio_data = self.audio_queue.pop(0)
+                await self.speaker.play_audio(audio_data)
+                print("音频播放完成")
+                self.current_state = STATE_IDLE
+                return
             
-            await asyncio.sleep_ms(20)
+            await asyncio.sleep_ms(100)
+    
+    async def websocket_listener_task(self):
+        """WebSocket消息监听任务"""
+        try:
+            async for message in self.network_manager.websocket:
+                if isinstance(message, str):
+                    # JSON消息
+                    try:
+                        json_data = json.loads(message)
+                        await self._handle_json_message(json_data)
+                    except:
+                        print(f"JSON解析错误: {message}")
+                else:
+                    # 二进制消息（音频）
+                    self.audio_queue.append(message)
+                    
+        except Exception as e:
+            print(f"WebSocket监听错误: {e}")
+            self.current_state = STATE_IDLE
+    
+    async def _handle_json_message(self, json_data):
+        """处理JSON消息"""
+        print(f"收到服务器JSON消息: {json_data}")
+        method = json_data.get("method")
+        
+        if method == "mcp/server/start_audio":
+            print("服务器->设备: [音频流开始]")
+            # 音频数据将作为二进制消息到达
+        elif method == "mcp/server/end_audio":
+            print("服务器->设备: [音频流结束]")
+        elif method == "mcp/audio/stop_stream":
+            print("服务器->设备: [停止录音指令]")
+            self.stop_recording_event.set()
+    
+    async def run(self):
+        """主运行循环"""
+        print("启动机器人客户端...")
+        
+        # 连接服务器
+        await self.connect_to_server()
+        
+        # 启动WebSocket监听任务
+        asyncio.create_task(self.websocket_listener_task())
+        
+        # 主状态循环
+        while True:
+            try:
+                if self.current_state == STATE_IDLE:
+                    await self.handle_idle_state()
+                elif self.current_state == STATE_LISTENING:
+                    await self.handle_listening_state()
+                elif self.current_state == STATE_SPEAKING:
+                    await self.handle_speaking_state()
+                
+                await asyncio.sleep_ms(100)
+                
+            except Exception as e:
+                print(f"状态处理错误: {e}")
+                self.current_state = STATE_IDLE
+                await asyncio.sleep_ms(1000)
 
+def main():
+    """主函数"""
+    client = RobotClient()
+    
+    try:
+        asyncio.run(client.run())
+    except KeyboardInterrupt:
+        print("程序被用户中断")
     except Exception as e:
-        print(f"处理聆听状态时发生错误: {e}")
-        return STATE_IDLE # 发生错误时返回待机
-        
-    # 正常情况下，循环会因为 stop_recording_event.is_set() 而退出
-    # 如果循环因为其他原因结束（例如生成器耗尽），我们也返回待机
-    print("录音流异常结束。")
-    return STATE_IDLE
-
-
-async def handle_thinking_state(display_controller):
-    """处理思考状态，等待服务器响应。实际逻辑在websocket_listener_task中处理"""
-    global current_state
-    
-    # 这个状态现在是过渡性的，我们等待websocket_listener_task接收到流开始或结束信号后改变状态
-    # 设置一个看门狗定时器，以防流永远不来
-    start_time = time.ticks_ms()
-    timeout_ms = 30 * 1000  # 30秒超时
-    
-    display_controller.update_state("thinking")
-    display_controller.set_content("正在思考...")
-    
-    while current_state == STATE_THINKING:
-        # 检查超时
-        if time.ticks_diff(time.ticks_ms(), start_time) > timeout_ms:
-            print("思考状态超时，返回待机状态。")
-            current_state = STATE_IDLE
-            return
-        
-        await asyncio.sleep_ms(100)
-
-async def handle_speaking_state(display_controller):
-    """处理说话状态，等待音频播放完毕。实际播放由audio_player_task处理"""
-    global current_state
-    
-    # 这个状态现在是过渡性的，我们等待websocket_listener_task接收到流结束信号后改变状态
-    # 设置一个看门狗定时器，以防流结束信号丢失
-    start_time = time.ticks_ms()
-    timeout_ms = 60 * 1000  # 60秒超时
-    
-    display_controller.update_state("speaking")
-    display_controller.set_content("正在说话...")
-    
-    while current_state == STATE_SPEAKING:
-        # 检查超时
-        if time.ticks_diff(time.ticks_ms(), start_time) > timeout_ms:
-            print("说话状态超时，返回待机状态。")
-            current_state = STATE_IDLE
-            return
-        
-        await asyncio.sleep_ms(100)
-
-async def main():
-    global current_state
-    gc.collect()
-    
-    display_controller = ImageStateDisplay()
-    
-    # 初始化外设
-    button = Pin(0, Pin.IN, Pin.PULL_UP)
-    speaker = Speaker()
-    microphone = Microphone()
-    
-    # 初始化网络和服务
-    net_manager = NetworkManager()
-    registrar = DeviceRegistrar(net_manager, display_controller)
-    
-    # 显示初始化信息
-    display_controller.set_content("正在初始化...")
-    lv.task_handler()
-
-    # 连接WiFi
-    if not net_manager.connect_wifi():
-        display_controller.update_state("cry")
-        display_controller.set_content("WiFi连接失败！")
-        return
-
-    # 创建并启动后台任务
-    audio_queue = AsyncQueue()
-    asyncio.create_task(lvgl_update_task(display_controller))
-    asyncio.create_task(audio_player_task(speaker, audio_queue))
-    asyncio.create_task(websocket_listener_task(net_manager, display_controller, audio_queue, speaker))
-
-    # 主状态机循环
-    while True:
-        if current_state == STATE_IDLE:
-            if not await connect_websocket_and_register(net_manager, display_controller, registrar, client_tools):
-                await asyncio.sleep(5) # 连接失败则5秒后重试
-                continue
-            current_state = await handle_idle_state(button, display_controller)
-
-        elif current_state == STATE_LISTENING:
-            current_state = await handle_listening_state(net_manager, microphone, display_controller)
-
-        elif current_state == STATE_THINKING:
-            await handle_thinking_state(display_controller)
-            
-        elif current_state == STATE_SPEAKING:
-            await handle_speaking_state(display_controller)
-
-        else:
-            print(f"错误: 未知的状态 {current_state}")
-            current_state = STATE_IDLE
+        print(f"程序错误: {e}")
+    finally:
+        print("程序结束")
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except Exception as e:
-        print(f"程序主循环出现致命错误: {e}")
-        # 可以在这里尝试优雅地重启设备
-        # machine.reset()
+    main()

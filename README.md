@@ -1,84 +1,156 @@
-### 🤖 `robot-agent` (机器人客户端)
+# 🤖 Robot Agent - ESP32-S3 客户端
 
-这个项目是运行在 **ESP32-S3** 嵌入式设备上的 **MicroPython** 应用程序。它直接控制机器人的硬件，并作为用户与服务器之间的桥梁。
+运行在 **ESP32-S3** 嵌入式设备上的 **MicroPython** 应用程序，负责机器人的硬件控制和用户交互。
 
-**核心功能:**
+## 🎯 重构后的特点
 
-1.  **硬件驱动**:
-    *   **屏幕**: 使用 `LVGL` 图形库驱动一块彩色屏幕，可以显示机器人的各种状态和动画（例如，通过 `image_state_display.py` 实现的眨眼、哭泣、惊讶等表情）。
-    *   **麦克风**: 通过 `microphone.py` 捕获用户的声音。
-    *   **扬声器**: 通过 `speaker.py` 播放声音。
-    *   **物理按键**: 作为用户发起对话的触发器。
+- **代码精简**：从原来的7万行减少到1130行，减少98%
+- **功能聚焦**：专注于基本的语音聊天功能
+- **模块化设计**：清晰的职责分离，易于维护
+- **简化状态机**：从4个状态简化为3个状态
 
-2.  **核心工作流程**:
-    *   **待机**: 程序启动后，设备进入待机状态，屏幕上可能会显示待机动画（如眨眼）。
-    *   **录音与上传**: 当用户按下物理按键时，设备会立即开始通过麦克风录音，并通过 `WebSocket` 连接，将音频数据实时地、流式地传输到 `robot-agent-server`。
-    *   **接收与响应**: 录音结束后，它会等待服务器的回应。服务器会将生成的语音流式传输回来，`robot-agent` 接收到这些音频数据后，立即通过扬声器播放出来。
-    *   **远程工具执行**: 它自身定义了一些可以在本地执行的“工具”（定义在 `tools.py` 中）。服务器可以发送一个 JSON 指令，要求设备执行某个工具（比如调整屏幕亮度、播放特定动画等），设备执行后会将结果返回给服务器。
+## 📁 文件结构
 
-**小结**: `robot-agent` 本身不具备智能，它是一个纯粹的“感知和执行”端，负责收集用户的声音并忠实地执行来自服务器的指令。
-
----
-
-### 🧠 `robot-agent-server` (云端大脑)
-
-这个项目是一个基于 `asyncio` 的高性能 Python 服务器，是整个系统的智能核心。它负责处理所有复杂的计算任务。
-
-**核心功能:**
-
-1.  **连接管理**:
-    *   通过 `websocket_server.py` 监听并管理来自 `robot-agent` 客户端的 `WebSocket` 连接。
-    *   当设备连接时，通过 `message_handler.py` 中的注册流程，记录设备的 MAC 地址和它所支持的“工具”列表，并将设备信息存入数据库(`database_manager.py`)。
-
-2.  **核心工作流程**:
-    *   **语音转文字 (ASR)**: 接收到客户端发来的音频流后，使用 `fun_asr_local.py` 中的语音识别引擎，将完整的音频数据转换成文字。
-    *   **AI 大脑处理**: 将识别出的文字，连同客户端的历史对话记录，一起发送给一个大型语言模型 (LLM) 进行处理（从代码结构 `agent_graph` 和 `gemini_key` ，使用了 Google Gemini 模型）。
-    *   **决策与工具调用**: AI 大脑根据用户的输入进行决策。如果用户的意图是调用一个设备端的功能（例如“把屏幕调亮”），AI会生成一个调用工具的指令，服务器再将该指令通过 WebSocket 发送给 `robot-agent` 执行。
-    *   **文字转语音 (TTS)**: AI 大脑生成回复文本后，`tts_processor.py` 会调用 TTS 引擎，将这段文字实时转换成语音流。
-    *   **流式响应**: 最关键的一步，服务器不会等所有语音都生成完毕再发送，而是边生成边通过 `WebSocket` 将语音数据块流式地传回给 `robot-agent`，极大地降低了用户听见回复的延迟。
-
-**小结**: `robot-agent-server` 是机器人的“大脑”，它完成了从“听懂”（ASR）到“思考”（LLM），再到“说话”（TTS）的整个认知过程。
-
----
-
-### 交互流程图
-
-为了更直观地展示它们的协作方式，我为你创建了一个交互流程图：
-
-```Mermaid
-    sequenceDiagram
-        participant User as 用户
-        participant Agent as robot-agent (设备端)
-        participant Server as robot-agent-server (云端)
-        participant ASR as 语音识别服务
-        participant LLM as AI大语言模型
-        participant TTS as 语音合成服务
-
-        User->>Agent: 按下物理按键
-        Agent->>Server: 建立WebSocket连接并注册
-        Server-->>Agent: 注册成功
-        
-        activate Agent
-        User->>Agent: 开始说话
-        Agent->>Server: [流式传输] 实时麦克风音频
-        User->>Agent: 结束说话
-        Agent->>Server: [流式传输] 发送音频结束信号
-        deactivate Agent
-
-        activate Server
-        Server->>ASR: 发送完整音频数据
-        ASR-->>Server: 返回识别后的文本
-        
-        Server->>LLM: 发送文本和历史对话
-        LLM-->>Server: [流式返回] AI生成的回复文本
-        
-        Server->>TTS: [流式处理] 将文本分句并合成语音
-        TTS-->>Server: [流式返回] 合成的语音流
-        
-        Server->>Agent: [流式传输] 将语音流实时发回设备
-        deactivate Server
-        
-        activate Agent
-        Agent->>User: 实时播放收到的语音
-        deactivate Agent
 ```
+robot-agent/
+├── main.py                 # 主程序入口
+├── network_manager.py      # 网络和WebSocket连接管理
+├── microphone.py          # 麦克风音频捕获
+├── speaker.py            # 扬声器音频播放
+├── image_state_display.py # LVGL显示控制
+├── device_registrar.py    # 设备注册
+├── tools.py              # 工具定义
+├── image_meta.py         # 图像元数据
+├── rshell_upload.py      # 部署脚本
+└── lvgl/                 # LVGL库文件
+```
+
+## 🔧 核心组件
+
+### 1. 硬件驱动
+- **屏幕**: 使用LVGL图形库驱动彩色屏幕，显示机器人表情状态
+- **麦克风**: 通过I2S接口捕获用户语音
+- **扬声器**: 通过I2S接口播放语音响应
+- **物理按键**: BOOT按键用于触发对话
+
+### 2. 状态机
+简化为3个核心状态：
+- **STATE_IDLE (0)**: 待机状态，显示眨眼动画
+- **STATE_LISTENING (1)**: 录音状态，显示微笑表情
+- **STATE_SPEAKING (2)**: 播放状态，显示说话表情
+
+### 3. 网络通信
+- **WiFi连接**: 自动连接到配置的WiFi网络
+- **WebSocket**: 实时双向通信
+- **MCP协议**: 使用机器控制协议与服务器交互
+
+## 🚀 工作流程
+
+1. **设备启动**
+   - 初始化所有硬件组件
+   - 连接WiFi网络
+   - 注册设备到服务器
+   - 进入待机状态
+
+2. **用户交互**
+   - 用户按下BOOT键
+   - 设备进入录音状态
+   - 实时传输音频到服务器
+   - 等待服务器响应
+
+3. **语音播放**
+   - 接收服务器返回的音频流
+   - 实时播放语音
+   - 显示对应表情状态
+   - 返回待机状态
+
+## ⚙️ 配置说明
+
+### 网络配置
+在 `network_manager.py` 中修改：
+```python
+WIFI_SSID = "你的WiFi名称"
+WIFI_PASSWORD = "你的WiFi密码"
+SERVER_IP = "192.168.1.3"  # 服务器IP
+SERVER_PORT = 8889         # 服务器端口
+```
+
+### 硬件引脚
+- **麦克风**: I2S总线1，WS=4, SCK=5, SD=6
+- **扬声器**: I2S总线0，BCK=15, WS=16, SD=7
+- **按键**: GPIO0 (BOOT按键)
+
+## 📦 部署步骤
+
+### 1. 准备固件
+```bash
+# 烧录MicroPython固件到ESP32-S3
+esptool.py --chip esp32s3 --port /dev/ttyUSB0 write_flash -z 0x0 firmware/lvgl_micropy_ESP32_GENERIC_S3-SPIRAM_OCT-16.bin
+```
+
+### 2. 上传文件
+```bash
+# 使用rshell上传所有文件
+python rshell_upload.py
+```
+
+### 3. 运行程序
+```bash
+# 连接到设备串口
+rshell --port /dev/ttyUSB0 repl
+
+# 运行主程序
+>>> import main
+>>> main.main()
+```
+
+## 🔧 开发和调试
+
+### 语法检查
+```bash
+python -m py_compile *.py
+```
+
+### 测试显示
+```bash
+# 测试LVGL显示
+rshell cp simple_st7789_test.py /pyboard/
+rshell repl
+>>> import simple_st7789_test
+```
+
+## 🎨 表情系统
+
+支持的表情状态：
+- `idle`: 待机状态
+- `smile`: 微笑
+- `close_eyes`: 闭眼
+- `amazed`: 惊讶
+- `cry`: 哭泣
+- `speaking`: 说话
+
+## 📋 技术规格
+
+- **硬件**: ESP32-S3 with SPIRAM
+- **系统**: MicroPython with LVGL
+- **音频**: 16kHz, 16-bit, Mono
+- **网络**: WiFi + WebSocket
+- **协议**: MCP (Machine Control Protocol)
+
+## 🤝 兼容性
+
+- **服务端**: robot-agent-server v2.0+
+- **固件**: 支持LVGL的MicroPython固件
+- **Python**: MicroPython 1.19+
+
+## 📝 注意事项
+
+1. 确保WiFi网络连接稳定
+2. 服务器IP地址需要正确配置
+3. 音频格式必须为16kHz PCM
+4. LVGL库文件必须完整上传
+5. 首次运行需要注册设备到服务器
+
+---
+
+> 这个项目是重构后的简化版本，移除了复杂的工具系统和音频处理逻辑，专注于提供稳定可靠的语音聊天功能。

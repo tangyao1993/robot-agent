@@ -1,8 +1,9 @@
 """
-工具定义和实现模块
+简化的工具定义模块
+只保留基本的表情控制功能
 """
 
-# 定义客户端支持的工具
+# 简化的表情工具定义
 set_virtual_human_expression_declaration = {
     "name": "set_virtual_human_expression",
     "description": "设置AI虚拟人的表情",
@@ -21,91 +22,26 @@ set_virtual_human_expression_declaration = {
     },
 }
 
-amplify_volume_declaration = {
-    "name": "amplify_volume",
-    "description": "设置设备音量",
-    "main_type": "remote",
-    "sub_type": "control",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "level": {
-                "type": "integer",
-                "description": "音量大小，从0到100。0为静音，100为最大音量。"
-            }
-        },
-        "required": ["level"]
-    }
-}
-
-set_screen_brightness_declaration = {
-    "name": "set_screen_brightness",
-    "description": "设置屏幕亮度",
-    "main_type": "remote",
-    "sub_type": "control",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "level": {
-                "type": "integer",
-                "description": "屏幕亮度，从0到100。0为最暗，100为最亮。"
-            }
-        },
-        "required": ["level"]
-    }
-}
-
+# 客户端工具列表（简化版本）
 client_tools = [
     set_virtual_human_expression_declaration,
-    amplify_volume_declaration,
-    set_screen_brightness_declaration,
 ]
 
-# 工具的具体实现
-def amplify_volume(level, speaker_instance):
-    print(f"设置音量到: {level}")
-    speaker_instance.set_volume(level)
-    return {"status": "success", "message": f"音量已成功设置为 {level}"}
-
-def set_screen_brightness(level, display_controller):
-    print(f"设置屏幕亮度到: {level}")
-    if hasattr(display_controller, 'display_manager') and hasattr(display_controller.display_manager, 'set_backlight'):
-        display_controller.display_manager.set_backlight(level)
-        return {"status": "success", "message": f"亮度已成功设置为 {level}"}
-    else:
-        return {"status": "error", "message": "无法找到亮度控制方法"}
-
-def set_virtual_human_expression(expression, display_controller):
-    print(f"设置表情为: {expression}")
-    display_controller.update_state(expression)
-    return {"status": "success", "message": f"表情已成功设置为 {expression}"}
-
-def handle_tool_call(tool_name, tool_input, display_controller, speaker_instance):
-    """处理来自服务器的工具调用请求"""
-    
-    # 工具名称到函数的映射
-    tool_functions = {
-        "amplify_volume": lambda: amplify_volume(tool_input.get("level"), speaker_instance),
-        "set_screen_brightness": lambda: set_screen_brightness(tool_input.get("level"), display_controller),
-        "set_virtual_human_expression": lambda: set_virtual_human_expression(tool_input.get("expression"), display_controller)
-    }
-    
-    if tool_name in tool_functions:
-        try:
-            result = tool_functions[tool_name]()
-            return {
-                "status": "success",
-                "message": result.get("message", "")
-            }
-        except Exception as e:
-            print(f"执行工具 {tool_name} 失败: {e}")
-            return {
-                "status": "error",
-                "message": str(e)
-            }
-    else:
-        print(f"未知的工具名称: {tool_name}")
-        return {
-            "status": "error",
-            "message": f"未找到名为 {tool_name} 的工具"
-        } 
+def handle_tool_call(tool_name, tool_input, display_controller, speaker):
+    """
+    简化的工具调用处理
+    只处理表情相关的工具调用
+    """
+    try:
+        if tool_name == "set_virtual_human_expression":
+            expression = tool_input.get("expression")
+            if expression in ["close_eyes_smile", "close_eyes", "amazed", "smile", "cry", "idle"]:
+                display_controller.update_state(expression)
+                return {"status": "success", "message": f"表情已设置为: {expression}"}
+            else:
+                return {"status": "error", "message": f"无效的表情: {expression}"}
+        else:
+            return {"status": "error", "message": f"不支持的工具: {tool_name}"}
+            
+    except Exception as e:
+        return {"status": "error", "message": f"工具调用失败: {e}"}
