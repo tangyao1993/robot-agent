@@ -116,6 +116,8 @@ async def _handle_json_message(json_data, net_manager, display_controller, speak
     params = json_data.get("params", {})
 
     if method == "mcp/server/start_audio":
+        print("服务器->设备: [音频流开始]")
+        current_state = STATE_SPEAKING
         return True
 
     elif method == "mcp/audio/stop_stream":
@@ -138,7 +140,8 @@ async def _handle_json_message(json_data, net_manager, display_controller, speak
     elif json_data.get("id", "").startswith("client-reg-"):
         print("设备工具注册成功确认！")
     elif method == "mcp/server/end_audio":
-        current_state = STATE_LISTENING
+        print("服务器->设备: [结束音频指令]")
+        stop_recording_event.set()
         return False
     return None
 
@@ -155,7 +158,9 @@ async def _handle_binary_message(raw_data, audio_queue):
         return True  # 流仍在继续
     else:
         # 0长度的二进制帧代表音频流结束
-        await audio_queue.put(None)            
+        await audio_queue.put(None)
+        print("服务器->设备: [音频流结束]")
+        current_state = STATE_IDLE
         return False # 流已结束
 
 async def websocket_listener_task(net_manager, display_controller, audio_queue, speaker):
@@ -270,16 +275,45 @@ async def handle_listening_state(net_manager, microphone, display_controller):
 
 async def handle_thinking_state(display_controller):
     """处理思考状态，等待服务器响应。实际逻辑在websocket_listener_task中处理"""
+    global current_state
+    
     # 这个状态现在是过渡性的，我们等待websocket_listener_task接收到流开始或结束信号后改变状态
-    # 这里可以设置一个看门狗定时器，以防流永远不来
-    pass
+    # 设置一个看门狗定时器，以防流永远不来
+    start_time = time.ticks_ms()
+    timeout_ms = 30 * 1000  # 30秒超时
+    
+    display_controller.update_state("thinking")
+    display_controller.set_content("正在思考...")
+    
+    while current_state == STATE_THINKING:
+        # 检查超时
+        if time.ticks_diff(time.ticks_ms(), start_time) > timeout_ms:
+            print("思考状态超时，返回待机状态。")
+            current_state = STATE_IDLE
+            return
+        
+        await asyncio.sleep_ms(100)
 
 async def handle_speaking_state(display_controller):
     """处理说话状态，等待音频播放完毕。实际播放由audio_player_task处理"""
     global current_state
+    
     # 这个状态现在是过渡性的，我们等待websocket_listener_task接收到流结束信号后改变状态
-    # 这里可以设置一个看门狗定时器，以防流结束信号丢失
-    pass
+    # 设置一个看门狗定时器，以防流结束信号丢失
+    start_time = time.ticks_ms()
+    timeout_ms = 60 * 1000  # 60秒超时
+    
+    display_controller.update_state("speaking")
+    display_controller.set_content("正在说话...")
+    
+    while current_state == STATE_SPEAKING:
+        # 检查超时
+        if time.ticks_diff(time.ticks_ms(), start_time) > timeout_ms:
+            print("说话状态超时，返回待机状态。")
+            current_state = STATE_IDLE
+            return
+        
+        await asyncio.sleep_ms(100)
 
 async def main():
     global current_state
