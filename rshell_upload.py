@@ -7,7 +7,6 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 
 # 更新文件列表
 files_to_upload = [
-    "colors.py",
     "device_registrar.py",
     "image_meta.py",
     "image_state_display.py",
@@ -32,7 +31,7 @@ try:
     # 执行单个rshell会话中的所有命令
     print("开始上传文件到ESP32...")
     rshell_path = "/Users/tangyao/Library/Python/3.9/bin/rshell"
-    cmd = f"{rshell_path} -p /dev/cu.usbserial-1440 -f {cmd_file_path}"
+    cmd = f"{rshell_path} -p /dev/cu.usbserial-1420 -f {cmd_file_path}"
     subprocess.run(cmd, shell=True, cwd=script_dir, check=True)
     print("文件上传完成!")
 finally:

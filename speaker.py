@@ -26,7 +26,7 @@ class Speaker:
         self.bck = Pin(bck_pin)
         self.ws = Pin(ws_pin)
         self.sd = Pin(sd_pin)
-        self.i2s_id = i2s_id
+        self.i2s_id = I2S_ID
         
         self.audio_out = None
         self.volume_factor = 0.8  # 适当提高音量
