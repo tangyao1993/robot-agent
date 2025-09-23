@@ -175,7 +175,11 @@ class WebSocketClient:
             return None
         
         try:
-            header = await asyncio.wait_for(self.reader.readexactly(2), timeout=1.0)
+            # 使用简单的读取，不使用wait_for以避免MicroPython兼容性问题
+            header = await self.reader.read(2)
+            if len(header) != 2:
+                print("读取头部失败")
+                return None
             
             opcode = header[0] & 0x0F
             if opcode == 0x8:  # 关闭帧
@@ -186,20 +190,53 @@ class WebSocketClient:
             payload_len = header[1] & 0x7F
             
             if payload_len == 126:
-                len_bytes = await asyncio.wait_for(self.reader.readexactly(2), timeout=1.0)
+                len_bytes = await self.reader.read(2)
+                if len(len_bytes) != 2:
+                    print("读取长度失败")
+                    return None
                 payload_len = (len_bytes[0] << 8) | len_bytes[1]
+                print(f"扩展长度帧，负载长度: {payload_len}")
             elif payload_len == 127:
-                len_bytes = await asyncio.wait_for(self.reader.readexactly(8), timeout=1.0)
+                len_bytes = await self.reader.read(8)
+                if len(len_bytes) != 8:
+                    print("读取长度失败")
+                    return None
                 payload_len = 0
                 for i in range(8):
                     payload_len = (payload_len << 8) | len_bytes[i]
+                print(f"超大长度帧，负载长度: {payload_len}")
+            else:
+                print(f"标准长度帧，负载长度: {payload_len}")
             
-            payload = await asyncio.wait_for(self.reader.readexactly(payload_len), timeout=1.0)
-            return payload
+            # 对于大数据包，使用分块读取
+            payload = bytearray()
+            remaining = payload_len
+            chunk_size = 1024  # 每次读取1KB
+            chunks_read = 0
             
-        except asyncio.TimeoutError:
-            print("接收数据超时")
-            return None
+            print(f"开始读取负载，总长度: {payload_len}")
+            
+            while remaining > 0:
+                chunk = await self.reader.read(min(chunk_size, remaining))
+                if not chunk:
+                    print("读取负载时连接中断")
+                    return None
+                payload.extend(chunk)
+                remaining -= len(chunk)
+                chunks_read += 1
+                
+                # 每10个chunk打印一次进度
+                if chunks_read % 10 == 0:
+                    print(f"已读取 {len(payload)}/{payload_len} 字节")
+                
+            print(f"负载读取完成，总长度: {len(payload)}")
+                
+            if len(payload) != payload_len:
+                print(f"读取负载不完整，期望: {payload_len}, 实际: {len(payload)}")
+                return None
+            
+            return bytes(payload)
+            
         except Exception as e:
             self.connected = False
             print(f"接收数据错误: {e}")
@@ -222,14 +259,10 @@ class WebSocketClient:
     
     async def __anext__(self):
         """异步迭代器的下一个元素"""
-        try:
-            data = await self.receive()
-            if data is None or data == b'':
-                raise StopAsyncIteration
-            return data
-        except Exception as e:
-            print(f"异步迭代器错误: {e}")
+        data = await self.receive()
+        if data is None or data == b'':
             raise StopAsyncIteration
+        return data
 
 class NetworkManager:
     """简化的网络管理器"""
@@ -292,12 +325,7 @@ class NetworkManager:
     
     def is_connected(self):
         """检查是否连接"""
-        if self.websocket is None or not self.websocket.connected:
-            return False
-        
-        # 尝试发送ping消息检测连接是否仍然活跃
-        # 由于MicroPython的限制，我们只能通过检查基本状态来判断
-        return True
+        return self.websocket is not None and self.websocket.connected
     
       
     async def close(self):
