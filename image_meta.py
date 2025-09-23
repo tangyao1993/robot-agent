@@ -7,4 +7,5 @@ IMAGE_META = {
     'idle': {'w': 240, 'h': 240, 'path': '/image_bin/idle.bin'},
     'smile': {'w': 240, 'h': 240, 'path': '/image_bin/smile.bin'},
     'close_eyes': {'w': 240, 'h': 240, 'path': '/image_bin/close_eyes.bin'},
+    'speaking': {'w': 240, 'h': 240, 'path': '/image_bin/smile.bin'},
 }

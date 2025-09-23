@@ -5,6 +5,7 @@
 
 from machine import I2S, Pin
 import time
+import asyncio
 
 # I2S引脚定义
 I2S_ID = 0
@@ -77,10 +78,14 @@ class Speaker:
             if self.volume_factor != 1.0:
                 # 将字节数据转换为整数数组，应用音量，再转换回字节
                 import array
-                audio_array = array.array('h', audio_data)
-                for i in range(len(audio_array)):
-                    audio_array[i] = int(audio_array[i] * self.volume_factor)
-                audio_data = audio_array.tobytes()
+                try:
+                    audio_array = array.array('h', audio_data)
+                    for i in range(len(audio_array)):
+                        audio_array[i] = int(audio_array[i] * self.volume_factor)
+                    # MicroPython中使用bytes()而不是tobytes()
+                    audio_data = bytes(audio_array)
+                except Exception as e:
+                    print(f"音量调节失败: {e}")
             
             # 直接写入音频数据
             self.audio_out.write(audio_data)

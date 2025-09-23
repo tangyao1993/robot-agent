@@ -175,27 +175,31 @@ class WebSocketClient:
             return None
         
         try:
-            header = await self.reader.readexactly(2)
+            header = await asyncio.wait_for(self.reader.readexactly(2), timeout=1.0)
             
             opcode = header[0] & 0x0F
             if opcode == 0x8:  # 关闭帧
                 self.connected = False
+                print("收到关闭帧，连接已断开")
                 return b''
             
             payload_len = header[1] & 0x7F
             
             if payload_len == 126:
-                len_bytes = await self.reader.readexactly(2)
+                len_bytes = await asyncio.wait_for(self.reader.readexactly(2), timeout=1.0)
                 payload_len = (len_bytes[0] << 8) | len_bytes[1]
             elif payload_len == 127:
-                len_bytes = await self.reader.readexactly(8)
+                len_bytes = await asyncio.wait_for(self.reader.readexactly(8), timeout=1.0)
                 payload_len = 0
                 for i in range(8):
                     payload_len = (payload_len << 8) | len_bytes[i]
             
-            payload = await self.reader.readexactly(payload_len)
+            payload = await asyncio.wait_for(self.reader.readexactly(payload_len), timeout=1.0)
             return payload
             
+        except asyncio.TimeoutError:
+            print("接收数据超时")
+            return None
         except Exception as e:
             self.connected = False
             print(f"接收数据错误: {e}")
@@ -218,10 +222,14 @@ class WebSocketClient:
     
     async def __anext__(self):
         """异步迭代器的下一个元素"""
-        data = await self.receive()
-        if data is None or data == b'':
+        try:
+            data = await self.receive()
+            if data is None or data == b'':
+                raise StopAsyncIteration
+            return data
+        except Exception as e:
+            print(f"异步迭代器错误: {e}")
             raise StopAsyncIteration
-        return data
 
 class NetworkManager:
     """简化的网络管理器"""
@@ -284,7 +292,12 @@ class NetworkManager:
     
     def is_connected(self):
         """检查是否连接"""
-        return self.websocket is not None and self.websocket.connected
+        if self.websocket is None or not self.websocket.connected:
+            return False
+        
+        # 尝试发送ping消息检测连接是否仍然活跃
+        # 由于MicroPython的限制，我们只能通过检查基本状态来判断
+        return True
     
       
     async def close(self):

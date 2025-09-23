@@ -41,15 +41,24 @@ class RobotClient:
     async def connect_to_server(self):
         """连接到服务器"""
         print("正在连接到服务器...")
-        await self.network_manager.connect()
+        success = await self.network_manager.connect()
+        
+        if not success:
+            print("连接服务器失败")
+            return False
         
         # 注册设备
-        await self.device_registrar.register_device(
+        registration_success = await self.device_registrar.register_device(
             self.network_manager, 
             client_tools=[]  # 简化版本，不注册工具
         )
         
+        if not registration_success:
+            print("设备注册失败")
+            return False
+        
         print("设备注册完成")
+        return True
     
     async def handle_idle_state(self):
         """处理待机状态"""
@@ -57,6 +66,13 @@ class RobotClient:
         self.display.set_content("请按BOOT键唤醒")
         
         while self.current_state == STATE_IDLE:
+            # 检查是否有音频数据需要播放
+            if self.audio_queue:
+                print("状态切换: IDLE -> SPEAKING (自动)")
+                self.current_state = STATE_SPEAKING
+                self.state_changed_event.set()
+                return
+            
             if self.button.value() == 0:  # 按键按下
                 await asyncio.sleep_ms(50)  # 防抖
                 if self.button.value() == 0:
@@ -85,7 +101,7 @@ class RobotClient:
         
         # 录音超时设置
         start_time = time.ticks_ms()
-        timeout_ms = 30 * 1000  # 30秒超时
+        timeout_ms = 3 * 1000  # 30秒超时
         
         try:
             # 开始录音
@@ -114,6 +130,7 @@ class RobotClient:
         
         # 切换到说话状态（等待服务器响应）
         print("状态切换: LISTENING -> SPEAKING")
+        print(f"切换到SPEAKING状态时，音频队列长度: {len(self.audio_queue)}")
         self.current_state = STATE_SPEAKING
         self.state_changed_event.set()
     
@@ -135,6 +152,9 @@ class RobotClient:
         # 等待音频数据
         start_time = time.ticks_ms()
         timeout_ms = 60 * 1000  # 60秒超时
+        audio_received = False
+        last_audio_time = start_time
+        audio_wait_timeout = 2000  # 2秒没有新音频数据就结束播放
         
         while self.current_state == STATE_SPEAKING:
             # 检查超时
@@ -145,11 +165,22 @@ class RobotClient:
             
             # 检查是否有音频数据
             if self.audio_queue:
+                audio_received = True
                 audio_data = self.audio_queue.pop(0)
+                print(f"从队列取出音频数据，大小: {len(audio_data)} 字节")
                 await self.speaker.play_audio(audio_data)
                 print("音频播放完成")
-                self.current_state = STATE_IDLE
-                return
+                last_audio_time = time.ticks_ms()
+            else:
+                # 如果已经收到过音频数据，但2秒内没有新数据，则结束播放
+                if audio_received and time.ticks_diff(time.ticks_ms(), last_audio_time) > audio_wait_timeout:
+                    print("音频播放完成，返回待机状态")
+                    self.current_state = STATE_IDLE
+                    return
+                
+                # 每5秒打印一次队列状态
+                if time.ticks_diff(time.ticks_ms(), start_time) % 5000 < 100:
+                    print(f"SPEAKING状态等待中，队列长度: {len(self.audio_queue)}")
             
             await asyncio.sleep_ms(100)
     
@@ -161,16 +192,27 @@ class RobotClient:
                     # JSON消息
                     try:
                         json_data = json.loads(message)
+                        print(f"成功解析JSON消息: {json_data}")
                         await self._handle_json_message(json_data)
-                    except:
-                        print(f"JSON解析错误: {message}")
+                    except Exception as e:
+                        print(f"JSON解析错误: {e}")
+                        print(f"原始消息内容: {message[:200]}...")
                 else:
                     # 二进制消息（音频）
+                    print(f"收到音频数据，大小: {len(message)} 字节")
+                    print(f"收到音频数据时当前状态: {self.current_state}")
+                    
+                    # 将音频数据添加到队列，状态切换由主循环处理
                     self.audio_queue.append(message)
+                    
+                    # 如果当前不在SPEAKING状态，提示状态切换
+                    if self.current_state != STATE_SPEAKING:
+                        print(f"收到音频数据，等待主循环处理状态切换")
                     
         except Exception as e:
             print(f"WebSocket监听错误: {e}")
             self.current_state = STATE_IDLE
+            print("WebSocket监听任务已停止，可能是连接断开")
     
     async def _handle_json_message(self, json_data):
         """处理JSON消息"""
@@ -179,6 +221,7 @@ class RobotClient:
         
         if method == "mcp/server/start_audio":
             print("服务器->设备: [音频流开始]")
+            print(f"当前音频队列长度: {len(self.audio_queue)}")
             # 音频数据将作为二进制消息到达
         elif method == "mcp/server/end_audio":
             print("服务器->设备: [音频流结束]")
@@ -191,14 +234,34 @@ class RobotClient:
         print("启动机器人客户端...")
         
         # 连接服务器
-        await self.connect_to_server()
+        if not await self.connect_to_server():
+            print("初始连接失败，5秒后重试...")
+            await asyncio.sleep_ms(5000)
+            if not await self.connect_to_server():
+                print("重连失败，程序退出")
+                return
         
         # 启动WebSocket监听任务
         asyncio.create_task(self.websocket_listener_task())
         
         # 主状态循环
+        connection_check_counter = 0
         while True:
             try:
+                # 定期检查连接状态
+                connection_check_counter += 1
+                if connection_check_counter >= 100:  # 每10秒检查一次连接
+                    connection_check_counter = 0
+                    if not self.network_manager.is_connected():
+                        print("检测到连接断开，尝试重新连接...")
+                        if await self.connect_to_server():
+                            print("重连成功，重新启动监听任务")
+                            asyncio.create_task(self.websocket_listener_task())
+                        else:
+                            print("重连失败，继续尝试...")
+                            await asyncio.sleep_ms(5000)
+                            continue
+                
                 if self.current_state == STATE_IDLE:
                     await self.handle_idle_state()
                 elif self.current_state == STATE_LISTENING:
